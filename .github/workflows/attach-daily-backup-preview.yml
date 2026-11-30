@@ -1,0 +1,41 @@
+name: Attach daily-backup preview assets
+
+on:
+  push:
+    branches: ['release-tools/2.6.0-30-nov-daily-backup']
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  attach-assets:
+    if: github.repository == 'amanfucci/CaffeineHealth'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: 2.6.0-30-nov-daily-backup
+      RELEASE_COMMIT: eff8f26f4196f0cb2e0a78a9de31e18187c0fe8c
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46374040013
+          name: CaffeineHealth-APK
+          path: ci-apk
+
+      - name: Verify and attach assets to the draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,isPrerelease,targetCommitish | jq -e --arg commit "$RELEASE_COMMIT" \
+            '.isDraft and .isPrerelease and .targetCommitish == $commit'
+          printf '%s  %s\n' c8f0dad06a4ed73382330c949d6172fe57fc1f2105b7322e9d18ce2ddfddd489 ci-apk/app-foss-debug.apk | sha256sum --check
+          mv ci-apk/app-foss-debug.apk ci-apk/CaffeineHealth-2.6.0-daily-backup-foss-debug.apk
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            ci-apk/CaffeineHealth-2.6.0-daily-backup-foss-debug.apk .github/release-assets/ai-prompts.md
