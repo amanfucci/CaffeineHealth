@@ -1,0 +1,46 @@
+name: Attach backup folders preview assets
+
+on:
+  push:
+    branches: ['release-tools/2.6.0-30-nov-backup-folders']
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  attach-assets:
+    if: github.repository == 'amanfucci/CaffeineHealth'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: 2.6.0-30-nov-backup-folders
+      RELEASE_COMMIT: 0b39db0de3f6862f10ee1f8ec7a49aec48d6a04d
+      BUILD_RUN: 46377344042
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify build run and draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" |
+            jq -e --arg commit "$RELEASE_COMMIT"               '.head_sha == $commit and .conclusion == "success" and .path == ".github/workflows/build-apk.yml"'
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"             --json isDraft,isPrerelease,targetCommitish | jq -e --arg commit "$RELEASE_COMMIT"             '.isDraft and .isPrerelease and .targetCommitish == $commit'
+
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          name: CaffeineHealth-APK
+          path: ci-apk
+
+      - name: Attach the CI build and prompt
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv ci-apk/app-foss-debug.apk ci-apk/CaffeineHealth-2.6.0-backup-folders-foss-debug.apk
+          sha256sum ci-apk/CaffeineHealth-2.6.0-backup-folders-foss-debug.apk .github/release-assets/ai-prompts.md
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"             ci-apk/CaffeineHealth-2.6.0-backup-folders-foss-debug.apk .github/release-assets/ai-prompts.md
