@@ -11,7 +11,7 @@ const fields = [
   ["onboarding_complete", 8, 1],
   ["coach_tolerance_enabled", 8, 1],
   ["coach_tolerance_seed_mg", 24, 120],
-  ["enable_automation", 8, 1],
+  ["automation_enabled", 8, 1],
 ];
 for (const [key, tag, value] of fields) {
   const name = Buffer.from(key);
@@ -61,7 +61,18 @@ capture() {
   adb exec-out screencap -p > "captures/$1.png"
 }
 
+now=$(date +%s)
+for sample in '0 Espresso 90' '2 Tea 45' '26 Coffee 95' '51 Espresso 80' '74 Tea 50' '99 Coffee 115' '120 Espresso 85'; do
+  read -r hours drink dose <<< "$sample"
+  adb shell am broadcast -a com.uc.caffeine.action.LOG_DRINK -p com.uc.caffeine \
+    --es drink_name "$drink" --ei caffeine_mg "$dose" --el timestamp "$((now - hours * 3600 - 480))" >/dev/null
+done
+sleep 5
 capture home
+if tap 'Log caffeine and sleep feedback'; then
+  capture feedback
+  adb shell input keyevent BACK
+fi
 if tap '^Analytics$'; then
   capture analytics
 fi
