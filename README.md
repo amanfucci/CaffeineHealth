@@ -4,6 +4,9 @@
 
 <h1 align="center">Caffeine Health</h1>
 
+> This branch records the analytics and selectable backup folder feature line. The implementation is integrated into the fork’s default branch. The linked backup folders APK below is the historical build for this line.
+> [Default branch](https://github.com/amanfucci/CaffeineHealth/tree/master) · [Fork previews](https://github.com/amanfucci/CaffeineHealth/releases)
+
 ## About this fork
 
 **amanfucci/CaffeineHealth is a divergent fork of [ohuc/CaffeineHealth](https://github.com/ohuc/CaffeineHealth).** The independent development branch, [`feature/analytics-time-series`](https://github.com/amanfucci/CaffeineHealth/tree/feature/analytics-time-series), contains experimental analytics, caffeine and sleep models, and model-inclusive backups. [Compare the two branches](https://github.com/ohuc/CaffeineHealth/compare/master...amanfucci:feature/analytics-time-series)
