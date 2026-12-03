@@ -55,6 +55,9 @@ data class AnalyticsUiState(
     val bedtimeDailyStats: Map<LocalDate, DailyBedtimeStat> = emptyMap(),
     val customStartDate: java.time.LocalDate? = null,
     val customEndDate: java.time.LocalDate? = null,
+    val dailyIntake: List<DailyCaffeineIntake> = emptyList(),
+    val graphMassDivisor: Double = 1.0,
+    val displayMgPerKg: Boolean = false,
 )
 
 internal const val OtherCategoryKey = "__other__"
@@ -70,6 +73,7 @@ data class DailyBedtimeStat(
     val date: LocalDate,
     val caffeineMg: Double,
     val isSafe: Boolean,
+    val referenceMg: Double = 0.0,
 )
 
 private enum class TimeOfDayBucket(val label: String) {
@@ -104,6 +108,7 @@ fun buildAnalyticsUiState(
     customStartDate: LocalDate? = null,
     customEndDate: LocalDate? = null,
     includeExtendedHistory: Boolean = true,
+    includeTolerance: Boolean = false,
 ): AnalyticsUiState {
     val zoneId = settings.resolvedZoneId()
     val today = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
@@ -113,20 +118,33 @@ fun buildAnalyticsUiState(
         val localDate = Instant.ofEpochMilli(entry.startedAtMillis).atZone(zoneId).toLocalDate()
         !localDate.isBefore(window.startDate) && !localDate.isAfter(window.endDate)
     }
-    val dailyBedtimeStats = datesInWindow.map { date ->
-        buildDailyBedtimeStat(
-            date = date,
-            entries = entries,
-            settings = settings,
-        )
-    }
     val allDatesWithEntries = (if (includeExtendedHistory) entries else entriesInRange)
         .map { entry -> Instant.ofEpochMilli(entry.startedAtMillis).atZone(zoneId).toLocalDate() }
-        .toSortedSet()
-    val allBedtimeDailyStats = allDatesWithEntries.associateWith { date ->
-        buildDailyBedtimeStat(date = date, entries = entries, settings = settings)
+        .filter { !it.isAfter(today) }.toSortedSet()
+    val chartDates = datesInWindow.filter { !it.isAfter(today) }
+    val bedtime = calculateNextBedtimeMillis(nowMillis, settings)
+    val sleepTimeline = run {
+        val first = minOf(chartDates.firstOrNull() ?: today, allDatesWithEntries.firstOrNull() ?: today)
+        AdaptiveSleepReference.timeline(entries, settings, first.atStartOfDay(zoneId).toInstant().toEpochMilli(),
+            maxOf(nowMillis, bedtime, settings.bedtimeForNightOf(today, zoneId).toInstant().toEpochMilli()), nowMillis)
     }
-    val sourceTotals = buildSourceTotals(entriesInRange = entriesInRange, presets = presets)
+    val tolerance = sleepTimeline.takeIf { includeTolerance && settings.coachToleranceEnabled }
+    val dailyBedtimeStats = datesInWindow.filter { !it.isAfter(today) }.map { date ->
+        buildDailyBedtimeStat(date, entries, settings, sleepTimeline)
+    }
+    val allBedtimeDailyStats = allDatesWithEntries.associateWith { date ->
+        buildDailyBedtimeStat(date, entries, settings, sleepTimeline)
+    }
+    val presetByItemId = presets.filter { it.itemId.isNotBlank() }.associateBy(DrinkPreset::itemId)
+    val sourceTotals = buildSourceTotals(entriesInRange, presetByItemId)
+    val entriesByDate = entriesInRange.groupBy {
+        Instant.ofEpochMilli(it.startedAtMillis).atZone(zoneId).toLocalDate()
+    }
+    val dailyIntake = chartDates.map { date ->
+        val day = tolerance?.day(date, zoneId, nowMillis)
+        DailyCaffeineIntake(date, buildSourceTotals(entriesByDate[date].orEmpty(), presetByItemId),
+            day?.meanReferenceMg, day?.aboveHours, day?.meanActiveMg)
+    }
     val sortedSourceTotals = sourceTotals.entries.sortedWith(
         compareBy<Map.Entry<String, Double>>(
             { categorySortOrder(it.key) },
@@ -184,11 +202,13 @@ fun buildAnalyticsUiState(
         timeOfDayAxisLabels = TimeOfDayBucket.axisLabels,
         timeOfDayValues = bucketHourlyValues(hourlyValues),
         timeOfDayHourlyValues = hourlyValues,
-        sleepThresholdMg = settings.sleepThresholdMg.toDouble(),
+        sleepThresholdMg = AdaptiveSleepReference.at(settings, sleepTimeline?.at(bedtime)),
         currentSleepStreak = computeCurrentStreak(allBedtimeDailyStats, today),
         bedtimeDailyStats = allBedtimeDailyStats,
         customStartDate = customStartDate,
         customEndDate = customEndDate,
+        dailyIntake = dailyIntake,
+        graphMassDivisor = settings.graphMassDivisor, displayMgPerKg = settings.displayMgPerKg,
     )
 }
 
@@ -212,13 +232,9 @@ private fun buildItemTotals(
 
 private fun buildSourceTotals(
     entriesInRange: List<ConsumptionEntry>,
-    presets: List<DrinkPreset>,
+    presetByItemId: Map<String, DrinkPreset>,
 ): Map<String, Double> {
     if (entriesInRange.isEmpty()) return emptyMap()
-
-    val presetByItemId = presets
-        .filter { it.itemId.isNotBlank() }
-        .associateBy(DrinkPreset::itemId)
 
     return entriesInRange
         .groupBy { entry ->
@@ -290,6 +306,7 @@ private fun buildDailyBedtimeStat(
     date: LocalDate,
     entries: List<ConsumptionEntry>,
     settings: UserSettings,
+    tolerance: CaffeineExposureTolerance.Timeline?,
 ): DailyBedtimeStat {
     val zoneId = settings.resolvedZoneId()
     val middayAnchorMillis = ZonedDateTime.of(date, LocalTime.NOON, zoneId)
@@ -305,10 +322,12 @@ private fun buildDailyBedtimeStat(
         halfLifeMinutes = settings.effectiveHalfLifeMinutes,
     )
 
+    val reference = AdaptiveSleepReference.at(settings, tolerance?.at(bedtimeMillis))
     return DailyBedtimeStat(
         date = date,
         caffeineMg = caffeineMg,
-        isSafe = caffeineMg <= settings.sleepThresholdMg.toDouble(),
+        isSafe = caffeineMg <= reference,
+        referenceMg = reference,
     )
 }
 

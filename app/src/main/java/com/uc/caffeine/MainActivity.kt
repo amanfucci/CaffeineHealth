@@ -33,6 +33,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -104,6 +105,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
+import com.uc.caffeine.util.resolvedZoneId
 import com.uc.caffeine.ui.components.SinglePaneWindow
 import com.uc.caffeine.ui.components.rememberWindowLayoutPolicy
 import androidx.compose.ui.layout.onSizeChanged
@@ -269,6 +271,7 @@ fun CaffeineApp(
                         Box(Modifier.fillMaxSize()) {
                             OnboardingRoot(
                                 displaySettings = userSettings,
+                                adaptiveAvailable = viewModel.distributionServices.featureAccess.canUse(com.uc.caffeine.monetization.ProFeature.Coach),
                                 plusIntro = if (introOffered) {
                                     { onContinue, onSeePlans -> distributionUi.OnboardingPlusIntro(onContinue, onSeePlans) }
                                 } else null,
@@ -354,6 +357,19 @@ internal fun MainAppShell(
             while (backStack.size > 1) backStack.removeLastOrNull()
             if (destination != AppDestinations.HOME) backStack.add(destination)
         }
+    }
+    var showExposureFeedback by rememberSaveable { mutableStateOf(false) }
+    val feedbackDescription = stringResource(R.string.adaptive_feedback_title)
+    val feedbackAllowed = userSettings.coachToleranceEnabled &&
+        viewModel.distributionServices.featureAccess.canUse(com.uc.caffeine.monetization.ProFeature.Coach)
+    if (showExposureFeedback && feedbackAllowed) {
+        com.uc.caffeine.ui.components.ExposureFeedbackDialog(
+            onDismiss = { showExposureFeedback = false },
+            onSave = { feedback -> viewModel.recordExposureFeedback(feedback); showExposureFeedback = false },
+            savedToday = com.uc.caffeine.util.ExposureFeedback.countOnDay(
+                com.uc.caffeine.util.ExposureFeedback.decode(userSettings.exposureFeedback),
+                System.currentTimeMillis(), userSettings.resolvedZoneId()),
+        )
     }
     val openAdd: () -> Unit = {
         haptics.confirm()
@@ -511,16 +527,21 @@ internal fun MainAppShell(
                                             shrinkTowards = Alignment.Start,
                                         ),
                                 ) {
-                                    AddConsumptionButton(
-                                        hazeState = blurState,
-                                        height = if (toolbarHeightPx > 0) {
-                                            with(density) { toolbarHeightPx.toDp() }
-                                        } else {
-                                            AddButtonHeight
-                                        },
-                                        modifier = Modifier.padding(start = 12.dp),
-                                        onClick = openAdd,
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        AddConsumptionButton(
+                                            hazeState = blurState,
+                                            height = if (toolbarHeightPx > 0) {
+                                                with(density) { toolbarHeightPx.toDp() }
+                                            } else {
+                                                AddButtonHeight
+                                            },
+                                            modifier = Modifier.padding(start = 12.dp),
+                                            onClick = openAdd,
+                                        )
+                                        if (feedbackAllowed) androidx.compose.material3.FilledTonalIconButton(
+                                            onClick = { showExposureFeedback = true }, modifier = Modifier.padding(start = 4.dp),
+                                        ) { Icon(Icons.Filled.Edit, contentDescription = feedbackDescription) }
+                                    }
                                 }
                             }
                         } else {
@@ -539,11 +560,16 @@ internal fun MainAppShell(
                                         animationSpec = tween(250),
                                     ) + fadeOut(tween(250)),
                                 ) {
-                                    AddConsumptionButton(
-                                        hazeState = blurState,
-                                        modifier = Modifier.padding(bottom = 8.dp),
-                                        onClick = openAdd,
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        AddConsumptionButton(
+                                            hazeState = blurState,
+                                            modifier = Modifier.padding(bottom = 8.dp),
+                                            onClick = openAdd,
+                                        )
+                                        if (feedbackAllowed) androidx.compose.material3.FilledTonalIconButton(
+                                            onClick = { showExposureFeedback = true }, modifier = Modifier.padding(start = 4.dp),
+                                        ) { Icon(Icons.Filled.Edit, contentDescription = feedbackDescription) }
+                                    }
                                 }
                                 toolbar()
                             }
@@ -644,6 +670,7 @@ internal fun MainAppShell(
                 if (manualOnboardingVisible) {
                     OnboardingRoot(
                         displaySettings = userSettings,
+                        adaptiveAvailable = viewModel.distributionServices.featureAccess.canUse(com.uc.caffeine.monetization.ProFeature.Coach),
                         resetSessionToken = manualOnboardingSession,
                         redo = true,
                         onExit = { manualOnboardingVisible = false },
@@ -730,7 +757,7 @@ private fun Modifier.frostedContainer(hazeState: HazeState?, shape: Shape): Modi
 private val AddButtonHeight = 72.dp
 
 /** Room kept for the Add button when it sits beside the toolbar (label plus burst and padding). */
-private val AddButtonReservedWidth = 240.dp
+private val AddButtonReservedWidth = 296.dp
 
 @Composable
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)

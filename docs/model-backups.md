@@ -1,0 +1,35 @@
+# Repeated feedback and model-inclusive backups
+
+## Multiple questionnaires
+
+The Home feedback dialog can be reopened throughout the day. Every submission has a Unix-millisecond timestamp, rather than a day key. The UI displays the count saved on the current local day. A transaction in DataStore assigns the next available millisecond on the rare occasion of a timestamp collision. No 256-record truncation is applied any longer. Duplicate records on merge are recognized by timestamp and content; different records sharing a timestamp are retained at adjacent available timestamps. An old two-field observation at the same timestamp and with the same effect rating is treated as the legacy representation of a richer record. Existing exact timestamp duplicates already dropped by earlier releases cannot be recovered. The model still requires distinct dates for its predictive validation gates; multiple answers on one day do not bypass those requirements. The sleep model retains its one-night/overlap filter.
+
+## JSON versions and menu
+
+**Settings → My Data** has separate **Legacy backups (v1)** and **Model backups (v2)** sections. Each has its own JSON export and import, and each import checks the selected file's version. The v1 section also contains the optional Google Play cloud backup. V2 adds a `trainedModel` object and available custom drink images to the ordinary data. Use an app version that supports v2 to restore it. A v1 export can contain more than 256 observations, which older APKs may truncate on import or re-export.
+
+## Automatic daily backups
+
+In **Settings → My Data → Model backups (v2)**, turn on **Daily local backups**. The default destination is **Downloads/CaffeineHealth Backups**. Tap **Backup folder** to choose a writable local folder in Android's folder picker. The row shows the current destination. Tap **Use the default backup folder** to return to Downloads. Switching destinations leaves the existing copies in their original folders. The switch and folder permission are specific to the device, and the switch is off by default. Android restricts which folders are available in the picker. [Android folder access](https://developer.android.com/training/data-storage/shared/documents-files)
+
+WorkManager schedules a run on enablement or a destination change, then periodically with a 24-hour interval. Android may defer runs. An automatic backup for the current app-local date in the active folder prevents duplicate saves. [Android periodic work](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work)
+
+After a complete backup is visible, the app retains its seven newest automatic copies in the active folder. In a selected folder, rotation uses the current installation's file names. Manual exports and files from other installations are outside that rotation. A failed write leaves the existing copies in place. Turning the switch off cancels future runs and keeps existing files. My Data shows storage, access, and size errors. Select the folder again or return to the default if access is lost. The selected storage provider must support creating, renaming, and deleting files. [Android document operations](https://developer.android.com/reference/android/provider/DocumentsContract) · [Shared storage and pending files](https://developer.android.com/training/data-storage/shared/media)
+
+`trainedModel` includes an algorithm identifier (`pk-reservoir-v1`), cutoff timestamp, resolved zone, selected half-life in minutes, body weight, habitual intake seed, observation count, and the actual trained state of both recurrent models. Each recurrent state includes its eight hidden activations, nine learned readout weights (intercept included), prior observation context, training count, accumulated prediction and baseline losses, distinct evaluation dates, learning gate, and time-dependent correction state. The sleep state also contains its night observations and calibration state. The fixed reservoir is generated deterministically by the versioned algorithm and is not stored as arbitrary executable code.
+
+## Restore semantics
+
+The current application trains deterministically by replaying the consumption and feedback history. The v2 importer uses the archived zone and cutoff to reconstruct the model and compare every checkpoint field, allowing a small floating-point tolerance. Missing, unsupported or mismatched checkpoints are rejected before database replacement. The backup is not a trusted external model file: arbitrary imported weights are never executed. Replaying a replacement backup restores the same model with matching data, algorithm, settings and zone. Subsequent predictions are reconstructed from the restored history, so a separate persistent weights database is not required. A merge combines observations and learns from the resulting history rather than overwriting local weights with a checkpoint trained on a different dataset. Same-timestamp/same-name consumption multiplicity is preserved up to the maximum count in either history; matching local entries are retained. The Room operations are transactional. DataStore settings are written separately after the database transaction; there is no cross-storage atomic commit.
+
+If system-zone mode is enabled, travel or a different device zone can change subsequent chronological model predictions even though the saved checkpoint has been validated in its original zone. New observations, edited consumption or profile data and algorithm upgrades can change the model. The importer currently supports algorithm version `pk-reservoir-v1` only. It does not import an arbitrary externally trained network or guarantee compatibility with future incompatible model implementations.
+
+## Portable custom drink images
+
+A v2 backup includes available custom drink images used by presets or consumption history. The optional `customDrinkImages` object maps a referenced image name to Base64-encoded bytes, with one payload per referenced file path. Export reads only supported images owned by the app in its custom drink image directory. A missing image cannot be recovered from its reference alone.
+
+Import checks embedded image data before database replacement, creates local copies in the receiving app's private image directory, and rewrites imported image references. A merge preserves matching local rows and only creates images for newly inserted records. Existing v1 and image-free v2 backups still import. Legacy v1 files continue to carry references alone.
+
+## Privacy and size
+
+The JSON is plaintext and can contain personal consumption, health-related feedback, genetic/profile settings, learned state and images. Keep it private. The existing 10 MiB input limit includes the encoded images; v2 export rejects files that exceed it. Long histories may require significant CPU/memory to replay. Removing the feedback retention limit prevents silent loss but does not restore observations discarded in prior releases. No schema migration or external ML dependency is required.

@@ -1,6 +1,7 @@
 package com.uc.caffeine.data
 
 import android.content.Context
+import android.net.Uri
 import android.text.format.DateFormat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
@@ -14,16 +15,24 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.uc.caffeine.util.CaffeineTolerance
 import com.uc.caffeine.util.coerceConsumptionDuration
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.time.LocalTime
 import java.time.ZoneId
 import java.util.Locale
+import java.util.UUID
 
 // Extension property to create DataStore
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "user_settings")
+// Android's backup rules allowlist user_settings only. A restored profile should not enable exports.
+private val Context.dailyBackupStore: DataStore<Preferences> by preferencesDataStore(name = "daily_local_backup")
+private val dailyBackupFolderChanges = Mutex()
 
 object SettingsKeys {
     val HALF_LIFE_MINUTES = intPreferencesKey("half_life_minutes")
@@ -59,6 +68,10 @@ object SettingsKeys {
     val CAFFEINE_COACH_ENABLED = booleanPreferencesKey("caffeine_coach_enabled")
     val COACH_TOLERANCE_ENABLED = booleanPreferencesKey("coach_tolerance_enabled")
     val COACH_TOLERANCE_SEED_MG = intPreferencesKey("coach_tolerance_seed_mg")
+    val EXPOSURE_FEEDBACK = stringPreferencesKey("exposure_feedback")
+    val DISPLAY_MG_PER_KG = booleanPreferencesKey("display_mg_per_kg")
+    val ADORA2A_GENOTYPE = stringPreferencesKey("adora2a_genotype")
+    val COACH_DAILY_CEILING = intPreferencesKey("coach_daily_ceiling")
     val RECENT_SERVINGS_COUNT = intPreferencesKey("recent_servings_count")
     val AUTOMATION_ENABLED = booleanPreferencesKey("automation_enabled")
     val DEFAULT_DURATION_MINUTES = intPreferencesKey("default_duration_minutes")
@@ -87,6 +100,78 @@ object SettingsKeys {
  */
 class SettingsRepository(private val context: Context) {
 
+    // Device-local scheduling preferences are deliberately outside imported UserSettings.
+    private val dailyBackupEnabled = booleanPreferencesKey("daily_local_backup_enabled")
+    private val dailyBackupProblem = stringPreferencesKey("daily_local_backup_problem")
+    private val dailyBackupFolderUri = stringPreferencesKey("daily_local_backup_folder_uri")
+    private val dailyBackupFolderName = stringPreferencesKey("daily_local_backup_folder_name")
+    private val dailyBackupWriterId = stringPreferencesKey("daily_local_backup_writer_id")
+
+    internal val dailyBackupStatus: Flow<DailyBackupStatus> = context.dailyBackupStore.data.map { prefs ->
+        DailyBackupStatus(
+            enabled = prefs[dailyBackupEnabled] ?: false,
+            problem = DailyBackupProblem.entries.firstOrNull { it.name == prefs[dailyBackupProblem] },
+            folder = prefs[dailyBackupFolderUri]?.let { uri ->
+                DailyBackupFolder(uri, prefs[dailyBackupFolderName].orEmpty(),
+                    UUID.fromString(checkNotNull(prefs[dailyBackupWriterId])))
+            },
+        )
+    }
+
+    internal suspend fun setDailyBackupEnabled(enabled: Boolean) {
+        context.dailyBackupStore.edit { prefs ->
+            prefs[dailyBackupEnabled] = enabled
+            prefs.remove(dailyBackupProblem)
+        }
+    }
+
+    internal suspend fun setDailyBackupProblem(folder: DailyBackupFolder?, problem: DailyBackupProblem?) {
+        context.dailyBackupStore.edit { prefs ->
+            if (prefs[dailyBackupEnabled] != true || prefs[dailyBackupFolderUri] != folder?.uri) return@edit
+            if (problem == null) prefs.remove(dailyBackupProblem)
+            else prefs[dailyBackupProblem] = problem.name
+        }
+    }
+
+    internal suspend fun changeDailyBackupFolder(tree: Uri?) = dailyBackupFolderChanges.withLock {
+        val store = context.dailyBackupStore
+        val previous = store.data.first()[dailyBackupFolderUri]?.let(Uri::parse)
+        val resolver = context.contentResolver
+        val hadGrant = tree != null && resolver.persistedUriPermissions.any { it.uri == tree }
+        // Keep the saved destination and its persisted grant consistent if the screen is closed.
+        withContext(NonCancellable) {
+            var acquired = false
+            try {
+                val name = tree?.let {
+                    resolver.takePersistableUriPermission(it, BACKUP_FOLDER_PERMISSION_FLAGS)
+                    acquired = true
+                    backupFolderName(resolver, it)
+                }
+                store.edit { prefs ->
+                    if (tree != null && name != null) {
+                        prefs[dailyBackupFolderUri] = tree.toString()
+                        prefs[dailyBackupFolderName] = name
+                        if (prefs[dailyBackupWriterId] == null) {
+                            prefs[dailyBackupWriterId] = UUID.randomUUID().toString()
+                        }
+                    } else {
+                        prefs.remove(dailyBackupFolderUri)
+                        prefs.remove(dailyBackupFolderName)
+                    }
+                    prefs.remove(dailyBackupProblem)
+                }
+            } catch (failure: Exception) {
+                if (tree != null && acquired && !hadGrant) {
+                    runCatching { resolver.releasePersistableUriPermission(tree, BACKUP_FOLDER_PERMISSION_FLAGS) }
+                }
+                throw failure
+            }
+            if (previous != null && previous != tree) {
+                runCatching { resolver.releasePersistableUriPermission(previous, BACKUP_FOLDER_PERMISSION_FLAGS) }
+            }
+        }
+    }
+
     val defaultSettings = UserSettings(
         use24HourClock = DateFormat.is24HourFormat(context),
         dateFormat = AppDateFormat.fromLocale(Locale.getDefault()),
@@ -99,26 +184,6 @@ class SettingsRepository(private val context: Context) {
      */
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
         prefs.toUserSettings(defaultSettings)
-    }
-    
-    /**
-     * Update caffeine half-life setting.
-     * @param minutes Half-life in minutes (typically 180-420 for 3-7 hours)
-     */
-    suspend fun updateHalfLife(minutes: Int) {
-        context.dataStore.edit { prefs ->
-            prefs[SettingsKeys.HALF_LIFE_MINUTES] = minutes
-        }
-    }
-    
-    /**
-     * Update sleep threshold setting.
-     * @param mg Caffeine level in mg below which sleep is considered safe
-     */
-    suspend fun updateSleepThreshold(mg: Int) {
-        context.dataStore.edit { prefs ->
-            prefs[SettingsKeys.SLEEP_THRESHOLD_MG] = mg
-        }
     }
     
     /**
@@ -232,10 +297,20 @@ class SettingsRepository(private val context: Context) {
     suspend fun completeOnboarding(
         profile: DerivedOnboardingProfile,
         factors: ProfileFactors? = null,
+        exposureDraft: OnboardingExposureDraft = OnboardingExposureDraft(),
     ) {
+        require(exposureDraft.isValid())
         context.dataStore.edit { prefs ->
-            prefs.writeOnboardingCompletion(profile)
-            factors?.let { prefs.writeProfileFactors(it) }
+            val existing = prefs.toUserSettings(defaultSettings)
+            val resolved = exposureDraft.resolve(profile, existing, factors)
+            prefs.writeOnboardingCompletion(profile.copy(
+                halfLifeMinutes = resolved.halfLifeMinutes, sleepThresholdMg = resolved.sleepThresholdMg))
+            exposureDraft.synchronizedFactors(resolved.profileFactors, resolved.hormonalStatus)?.let { prefs.writeProfileFactors(it) }
+            if (factors == null && exposureDraft.hormonal != null) {
+                val synced = exposureDraft.synchronizedFactors(existing.profileFactors, resolved.hormonalStatus)
+                if (synced != null) prefs[SettingsKeys.PROFILE_MEDICATIONS] = synced.medications
+            }
+            prefs.writeOnboardingExposure(resolved)
             // Everything is new to someone who just installed, so there's nothing to catch up on.
             prefs[SettingsKeys.WHATS_NEW_SEEN] = allNewFeatureNames()
         }
@@ -338,6 +413,28 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun recordExposureFeedback(feedback: com.uc.caffeine.util.ExposureFeedback) {
+        if (feedback.strength !in -1..1 || feedback.timeMillis <= 0) return
+        context.dataStore.edit { prefs ->
+            val existing = com.uc.caffeine.util.ExposureFeedback.decode(prefs[SettingsKeys.EXPOSURE_FEEDBACK].orEmpty())
+            prefs[SettingsKeys.EXPOSURE_FEEDBACK] = com.uc.caffeine.util.ExposureFeedback.encode(com.uc.caffeine.util.ExposureFeedback.append(existing, feedback))
+        }
+    }
+
+    suspend fun clearExposureFeedback() {
+        context.dataStore.edit { it.remove(SettingsKeys.EXPOSURE_FEEDBACK) }
+    }
+
+    suspend fun updateDisplayMgPerKg(enabled: Boolean) {
+        context.dataStore.edit { it[SettingsKeys.DISPLAY_MG_PER_KG] = enabled }
+    }
+    suspend fun updateAdora2aGenotype(value: String) {
+        context.dataStore.edit { it[SettingsKeys.ADORA2A_GENOTYPE] = value.takeIf { it in setOf("CC", "CT", "TT") } ?: "NOT_SET" }
+    }
+    suspend fun updateCoachDailyCeiling(mg: Int) {
+        context.dataStore.edit { it[SettingsKeys.COACH_DAILY_CEILING] = mg.coerceIn(0, 400) }
+    }
+
     suspend fun updateRecentServingsCount(count: Int) {
         context.dataStore.edit { prefs ->
             prefs[SettingsKeys.RECENT_SERVINGS_COUNT] = count.coerceIn(0, MAX_RECENT_SERVINGS)
@@ -391,10 +488,13 @@ class SettingsRepository(private val context: Context) {
         }.first()
     }
 
-    suspend fun importSettings(settings: UserSettings) {
+    suspend fun importSettings(settings: UserSettings, mergeExposureFeedback: Boolean = false,
+        hasDailyCeiling: Boolean = true, hasDisplayUnit: Boolean = true, hasAdora2a: Boolean = true) {
         context.dataStore.edit { prefs ->
             prefs[SettingsKeys.HALF_LIFE_MINUTES] = settings.halfLifeMinutes
             prefs[SettingsKeys.SLEEP_THRESHOLD_MG] = settings.sleepThresholdMg
+            if (!mergeExposureFeedback || hasDisplayUnit) prefs[SettingsKeys.DISPLAY_MG_PER_KG] = settings.displayMgPerKg
+            if (!mergeExposureFeedback || hasAdora2a) prefs[SettingsKeys.ADORA2A_GENOTYPE] = settings.adora2aGenotype
             prefs[SettingsKeys.ABSORPTION_RATE_MINUTES] = settings.absorptionRateMinutes
             prefs[SettingsKeys.SLEEP_TIME_HOUR] = settings.sleepTimeHour
             prefs[SettingsKeys.SLEEP_TIME_MINUTE] = settings.sleepTimeMinute
@@ -413,6 +513,16 @@ class SettingsRepository(private val context: Context) {
             prefs[SettingsKeys.HORMONAL_STATUS] = settings.hormonalStatus.name
             prefs[SettingsKeys.ONBOARDING_COMPLETE] = true
             val pf = settings.profileFactors
+            // A replacement backup must not inherit stale profile modifiers from this device.
+            if (!mergeExposureFeedback) {
+                prefs.remove(SettingsKeys.PROFILE_AGE_BUCKET)
+                prefs.remove(SettingsKeys.PROFILE_HAS_INSOMNIA)
+                prefs.remove(SettingsKeys.PROFILE_SMOKING_HABIT)
+                prefs.remove(SettingsKeys.PROFILE_HEAVY_ALCOHOL)
+                prefs.remove(SettingsKeys.PROFILE_HEAVY_CAFFEINE)
+                prefs.remove(SettingsKeys.PROFILE_LIVER_DISEASE)
+                prefs.remove(SettingsKeys.PROFILE_MEDICATIONS)
+            }
             pf.ageBucket?.let { prefs[SettingsKeys.PROFILE_AGE_BUCKET] = it }
             prefs[SettingsKeys.PROFILE_WEIGHT_VALUE] = pf.weightValue
             prefs[SettingsKeys.PROFILE_WEIGHT_UNIT] = pf.weightUnit
@@ -430,6 +540,13 @@ class SettingsRepository(private val context: Context) {
             prefs[SettingsKeys.COACH_TOLERANCE_ENABLED] = settings.coachToleranceEnabled
             prefs[SettingsKeys.COACH_TOLERANCE_SEED_MG] =
                 settings.coachToleranceSeedMg.coerceIn(0, CaffeineTolerance.MAX_SEED_MG_PER_DAY)
+            val importedFeedback = com.uc.caffeine.util.ExposureFeedback.decode(settings.exposureFeedback)
+            val previousFeedback = if (mergeExposureFeedback) com.uc.caffeine.util.ExposureFeedback.decode(
+                prefs[SettingsKeys.EXPOSURE_FEEDBACK].orEmpty()) else emptyList()
+            prefs[SettingsKeys.EXPOSURE_FEEDBACK] = com.uc.caffeine.util.ExposureFeedback.encode(com.uc.caffeine.util.ExposureFeedback.merge(previousFeedback, importedFeedback))
+            if (!mergeExposureFeedback || hasDailyCeiling) {
+                prefs[SettingsKeys.COACH_DAILY_CEILING] = settings.coachDailyCeilingMg.coerceIn(0, 400)
+            }
             prefs[SettingsKeys.RECENT_SERVINGS_COUNT] = settings.recentServingsCount.coerceIn(0, MAX_RECENT_SERVINGS)
             prefs[SettingsKeys.DEFAULT_DURATION_MINUTES] = coerceConsumptionDuration(settings.defaultDurationMinutes)
             prefs[SettingsKeys.CATEGORY_DURATION_MINUTES] = encodeDurationMap(settings.categoryDurationMinutes)
@@ -485,6 +602,10 @@ internal fun Preferences.toUserSettings(defaultSettings: UserSettings): UserSett
         coachToleranceEnabled = this[SettingsKeys.COACH_TOLERANCE_ENABLED] ?: defaultSettings.coachToleranceEnabled,
         coachToleranceSeedMg = (this[SettingsKeys.COACH_TOLERANCE_SEED_MG] ?: defaultSettings.coachToleranceSeedMg)
             .coerceIn(0, CaffeineTolerance.MAX_SEED_MG_PER_DAY),
+        exposureFeedback = this[SettingsKeys.EXPOSURE_FEEDBACK].orEmpty(),
+        displayMgPerKg = this[SettingsKeys.DISPLAY_MG_PER_KG] ?: false,
+        adora2aGenotype = this[SettingsKeys.ADORA2A_GENOTYPE]?.takeIf { it in setOf("CC", "CT", "TT") } ?: "NOT_SET",
+        coachDailyCeilingMg = (this[SettingsKeys.COACH_DAILY_CEILING] ?: 400).coerceIn(0, 400),
         recentServingsCount = (this[SettingsKeys.RECENT_SERVINGS_COUNT] ?: defaultSettings.recentServingsCount)
             .coerceIn(0, MAX_RECENT_SERVINGS),
         automationEnabled = this[SettingsKeys.AUTOMATION_ENABLED] ?: false,
@@ -564,6 +685,18 @@ internal fun MutablePreferences.writeOnboardingCompletion(profile: DerivedOnboar
     this[SettingsKeys.SLEEP_TIME_HOUR] = profile.sleepTimeHour
     this[SettingsKeys.SLEEP_TIME_MINUTE] = profile.sleepTimeMinute
     this[SettingsKeys.ONBOARDING_COMPLETE] = true
+}
+
+/** Existing keys only: onboarding introduces no new serialized settings. */
+internal fun MutablePreferences.writeOnboardingExposure(settings: UserSettings) {
+    this[SettingsKeys.COACH_TOLERANCE_ENABLED] = settings.coachToleranceEnabled
+    this[SettingsKeys.COACH_TOLERANCE_SEED_MG] = settings.coachToleranceSeedMg
+    this[SettingsKeys.DISPLAY_MG_PER_KG] = settings.displayMgPerKg
+    this[SettingsKeys.ADORA2A_GENOTYPE] = settings.adora2aGenotype
+    this[SettingsKeys.COACH_DAILY_CEILING] = settings.coachDailyCeilingMg
+    this[SettingsKeys.CYP1A2_GENOTYPE] = settings.cyp1a2Genotype.name
+    this[SettingsKeys.AHR_GENOTYPE] = settings.ahrGenotype.name
+    this[SettingsKeys.HORMONAL_STATUS] = settings.hormonalStatus.name
 }
 
 private fun allNewFeatureNames(): Set<String> = NewFeature.entries.mapTo(mutableSetOf()) { it.name }

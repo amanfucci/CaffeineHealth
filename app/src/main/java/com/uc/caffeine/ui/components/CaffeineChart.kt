@@ -120,6 +120,8 @@ import com.uc.caffeine.util.chartTimeFormatter
 import com.uc.caffeine.util.resolvedZoneId
 import com.uc.caffeine.util.timeFormatter
 import java.time.Instant
+import java.time.format.FormatStyle
+import com.uc.caffeine.util.CaffeineExposureTolerance
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -223,6 +225,14 @@ fun CaffeineChart(
         )
     )
     val maxCaffeine = remember(displaySeries) { displaySeries.yValues.maxOrNull() ?: 0.0 }
+    val tolerance = shownChartData.toleranceMg
+    // Use the higher of the two curves for visible-window scaling.
+    val sleepCurve = shownChartData.adaptiveSleepMg
+    val scaleValues = remember(displaySeries, tolerance, sleepCurve) {
+        displaySeries.yValues.mapIndexed { i, value ->
+            maxOf(value, tolerance.getOrElse(i) { 0.0 }, sleepCurve.getOrElse(i) { 0.0 })
+        }
+    }
     val thresholdMg = shownChartData.thresholdLevel
     // The y scale follows what is on screen (re-evaluated when scrolling settles), not the
     // all-time peak: one 900 mg day months ago no longer flattens every other day. The sleep
@@ -234,7 +244,7 @@ fun CaffeineChart(
                 max(
                     visibleSeriesMax(
                         displaySeries.xValues,
-                        displaySeries.yValues,
+                        scaleValues,
                         fromX = nowX - HOME_VISIBLE_WINDOW_UNITS * HOME_INITIAL_NOW_BIAS,
                         toX = nowX + HOME_VISIBLE_WINDOW_UNITS * (1f - HOME_INITIAL_NOW_BIAS),
                     ),
@@ -284,9 +294,9 @@ fun CaffeineChart(
         spacing = TIMELINE_AXIS_SPACING_UNITS,
         userSettings = userSettings,
     )
-    val yAxisFormatter = remember {
+    val yAxisFormatter = remember(userSettings.graphMassDivisor) {
         CartesianValueFormatter { _, value, _ ->
-            if (value.roundToInt() == 0) "​" else "${value.roundToInt()}"
+            if (value == 0.0) "​" else if (userSettings.displayMgPerKg) String.format(Locale.getDefault(), "%.2f", value / userSettings.graphMassDivisor) else "${value.roundToInt()}"
         }
     }
     val labelStyle = MaterialTheme.typography.labelSmall.copy(
@@ -302,9 +312,17 @@ fun CaffeineChart(
     val lineColor = if (maxCaffeine <= 0.0) Color.Transparent else defaultLineColor
     val lineProvider = rememberCurveLineProvider(lineColor)
 
+    val toleranceColor = colorScheme.tertiary
+    val toleranceDecoration = remember(displaySeries, tolerance, toleranceColor, density) {
+        ExposureToleranceDecoration(displaySeries.xValues, tolerance, toleranceColor.toArgb(), with(density) { 2.dp.toPx() })
+    }
+
+    val adaptiveSleepDecoration = remember(displaySeries, sleepCurve, density) {
+        ExposureToleranceDecoration(displaySeries.xValues, sleepCurve, SleepReferenceColor.toArgb(), with(density) { 1.dp.toPx() }, dashed = false)
+    }
     val thresholdDecoration = rememberThresholdLineDecoration(
         thresholdLevel = shownChartData.thresholdLevel,
-        label = stringResource(R.string.analytics_sleep_threshold),
+        label = stringResource(R.string.adaptive_sleep_label),
     )
     val nowLineColor = colorScheme.onSurface.copy(alpha = 0.48f)
     val currentTimeDecoration = remember(nowLineColor) {
@@ -460,7 +478,8 @@ fun CaffeineChart(
         ),
         // Scrub decoration last: it draws over the markers and publishes the frame geometry.
         decorations = listOf(
-            thresholdDecoration,
+            if (sleepCurve.isNotEmpty()) adaptiveSleepDecoration else thresholdDecoration,
+            toleranceDecoration,
             currentTimeDecoration,
             bedtimeDecoration,
             consumptionDecoration,
@@ -531,14 +550,14 @@ fun CaffeineChart(
     }
 
     // Re-fit the y scale to the visible window once scrolling settles (never mid-scrub).
-    LaunchedEffect(scrollState, displaySeries, thresholdMg) {
+    LaunchedEffect(scrollState, displaySeries, scaleValues, thresholdMg) {
         snapshotFlow { Triple(scrollState.value, scrubState.mapping, scrubState.isActive) }
             .collectLatest { (scroll, mapping, scrubbing) ->
                 if (scrubbing || mapping == null) return@collectLatest
                 delay(Y_SCALE_SETTLE_MILLIS)
                 val visibleMax = visibleSeriesMax(
                     displaySeries.xValues,
-                    displaySeries.yValues,
+                    scaleValues,
                     fromX = mapping.canvasToX(mapping.layerLeft, scroll),
                     toX = mapping.canvasToX(mapping.layerRight, scroll),
                 )
@@ -643,15 +662,28 @@ fun CaffeineChart(
             )
         }
 
+        val viewedDay = currentDay.plusDays(dayOffsetFromToday)
+        val viewedTolerance = shownChartData.toleranceDays[viewedDay]
+        if (tolerance.isNotEmpty() || sleepCurve.isNotEmpty() || userSettings.displayMgPerKg) {
+            Column(Modifier.align(Alignment.TopStart).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Text(stringResource(if (userSettings.displayMgPerKg) R.string.model_unit_mgkg else R.string.unit_mg), style = MaterialTheme.typography.labelSmall)
+                if (tolerance.isNotEmpty()) ToleranceLegend(stringResource(R.string.home_tolerance_legend), toleranceColor)
+                if (sleepCurve.isNotEmpty()) Text(stringResource(R.string.adaptive_sleep_label),
+                    style = MaterialTheme.typography.labelSmall, color = SleepReferenceColor)
+            }
+        }
         CaffeineChartStatus(
             currentCaffeineLevel = currentCaffeineLevel,
             predictedBedtimeCaffeineLevel = predictedBedtimeCaffeineLevel,
-            sleepThresholdMg = userSettings.sleepThresholdMg.toDouble(),
+            sleepThresholdMg = shownChartData.thresholdLevel,
             scrubPoint = scrubPoint,
             domainStartMillis = domainStartMillis,
             liveNowMillis = liveNowMillis,
             zoneId = zoneId,
             userSettings = userSettings,
+            toleranceDay = viewedTolerance,
+            toleranceDate = viewedDay.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)),
+            tolerancePartialDay = viewedDay == currentDay,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -785,12 +817,15 @@ private fun CaffeineChartStatus(
     liveNowMillis: Long,
     zoneId: ZoneId,
     userSettings: UserSettings,
+    toleranceDay: CaffeineExposureTolerance.Daily?,
+    toleranceDate: String,
+    tolerancePartialDay: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val point = scrubPoint.value
     val sleepShouldBeUnaffected = predictedBedtimeCaffeineLevel <= sleepThresholdMg
     val sleepText = stringResource(
-        if (sleepShouldBeUnaffected) R.string.chart_sleep_unaffected else R.string.chart_sleep_affected
+        if (sleepShouldBeUnaffected) R.string.adaptive_sleep_below else R.string.adaptive_sleep_above
     )
     val locale = LocalConfiguration.current.locales[0]
     val timeFormatter = remember(userSettings.use24HourClock, locale) { userSettings.timeFormatter(locale) }
@@ -811,17 +846,24 @@ private fun CaffeineChartStatus(
     }
     val shownLevel = point?.level ?: currentCaffeineLevel
     val statusDescription = stringResource(
-        R.string.chart_status_cd,
-        String.format(locale, "%.1f", currentCaffeineLevel),
+        if (userSettings.displayMgPerKg) R.string.model_chart_status_cd else R.string.chart_status_cd,
+        String.format(locale, if (userSettings.displayMgPerKg) "%.2f" else "%.1f", currentCaffeineLevel / userSettings.graphMassDivisor),
         sleepText,
     )
 
+    val durationFormat = java.text.NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 1 }
+    val aboveText = toleranceDay?.let { stringResource(R.string.home_tolerance_above, durationFormat.format(it.aboveHours)) }
+    val belowText = toleranceDay?.let { stringResource(R.string.home_tolerance_below, durationFormat.format(it.atOrBelowHours)) }
+    val dateText = if (tolerancePartialDay) stringResource(R.string.home_tolerance_elapsed, toleranceDate) else toleranceDate
     Column(
-        modifier = modifier.clearAndSetSemantics { contentDescription = statusDescription },
+        modifier = modifier.clearAndSetSemantics {
+            contentDescription = listOfNotNull(statusDescription, dateText.takeIf { toleranceDay != null }, aboveText, belowText).joinToString(". ")
+        },
         horizontalAlignment = Alignment.End,
     ) {
         RollingCaffeineCounter(
-            value = shownLevel,
+            value = shownLevel / userSettings.graphMassDivisor,
+            normalized = userSettings.displayMgPerKg,
             modifier = Modifier.align(Alignment.End),
         )
         Text(
@@ -839,6 +881,11 @@ private fun CaffeineChartStatus(
             textAlign = TextAlign.End,
             maxLines = 1,
         )
+        if (aboveText != null && belowText != null) {
+            Text(dateText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(aboveText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+            Text(belowText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -864,10 +911,11 @@ private fun TimelineJumpButton(
 @Composable
 private fun RollingCaffeineCounter(
     value: Double,
+    normalized: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     // Locale.US keeps ASCII digits and a "." separator so each digit can roll independently.
-    val formattedString = String.format(Locale.US, "%.1f", value)
+    val formattedString = String.format(Locale.US, if (normalized) "%.2f" else "%.1f", value)
     val counterStyle = TextStyle(
         fontSize = 26.sp,
         fontWeight = FontWeight.Bold,
@@ -904,7 +952,7 @@ private fun RollingCaffeineCounter(
 
         Spacer(modifier = Modifier.width(4.dp))
 
-        Text(text = stringResource(R.string.unit_mg), style = counterStyle)
+        Text(text = stringResource(if (normalized) R.string.model_unit_mgkg else R.string.unit_mg), style = counterStyle)
     }
 }
 
@@ -1248,6 +1296,42 @@ private object DrinkBitmapCache {
             try {
                 context.assets.open("items/$imageName.png").use { BitmapFactory.decodeStream(it) }
             } catch (_: Exception) { null }
+        }
+    }
+}
+
+/** Dashed exposure reference shares the active caffeine axis (mg). */
+private class ExposureToleranceDecoration(
+    private val xs: List<Double>, private val ys: List<Double>, color: Int, stroke: Float,
+    dashed: Boolean = true,
+) : Decoration {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = stroke
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        if (dashed) pathEffect = android.graphics.DashPathEffect(floatArrayOf(stroke * 3, stroke * 2), 0f)
+    }
+    override fun drawOverLayers(context: CartesianDrawingContext) {
+        if (xs.isEmpty() || xs.size != ys.size) return
+        with(context) {
+            val maxY = ranges.getYRange(null).maxY
+            if (maxY <= 0.0 || layerDimensions.xSpacing == 0f || ranges.xStep == 0.0) return
+            val path = android.graphics.Path()
+            var started = false
+            for (i in xs.indices) {
+                val x = xToCanvas(xs[i])
+                // Keep one endpoint outside the clip to preserve connecting segments.
+                if (i < xs.lastIndex && maxOf(x, xToCanvas(xs[i + 1])) < layerBounds.left && isLtr) continue
+                if (i > 0 && minOf(x, xToCanvas(xs[i - 1])) > layerBounds.right && isLtr) break
+                val y = layerBounds.bottom - (ys[i] / maxY).toFloat() * (layerBounds.bottom - layerBounds.top)
+                if (!started) { path.moveTo(x, y); started = true } else path.lineTo(x, y)
+            }
+            val native = canvas.nativeCanvas
+            native.save()
+            native.clipRect(layerBounds.left, layerBounds.top, layerBounds.right, layerBounds.bottom)
+            native.drawPath(path, paint)
+            native.restore()
         }
     }
 }

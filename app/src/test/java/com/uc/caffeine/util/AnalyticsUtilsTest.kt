@@ -42,6 +42,10 @@ class AnalyticsUtilsTest {
 
         assertEquals(200, uiState.totalCaffeineMg)
         assertEquals(listOf("Coffee"), uiState.sourceAxisLabels)
+        assertEquals(30, uiState.dailyIntake.size)
+        val logged = uiState.dailyIntake.filter { it.sourceMg.isNotEmpty() }
+        assertEquals(listOf("2026-04-02", "2026-04-03"), logged.map { it.date.toString() })
+        assertEquals(listOf(110.0, 90.0), logged.map { it.sourceMg.getValue("coffee") })
     }
 
     @Test
@@ -65,6 +69,7 @@ class AnalyticsUtilsTest {
         assertEquals("Other", uiState.topSourceLabel)
         assertEquals(listOf("Other"), uiState.sourceAxisLabels)
         assertEquals(listOf(OtherCategoryKey), uiState.sourceCategoryKeys)
+        assertEquals(mapOf(OtherCategoryKey to 80.0), uiState.dailyIntake.single { it.sourceMg.isNotEmpty() }.sourceMg)
     }
 
     @Test
@@ -197,8 +202,8 @@ class AnalyticsUtilsTest {
             ),
             presets = presets,
             settings = UserSettings(
-                halfLifeMinutes = 60,
-                sleepThresholdMg = 60,
+                selectedHalfLifeMinutes = 180,
+                sleepThresholdMg = 60, // legacy field ignored
                 sleepTimeHour = 23,
                 sleepTimeMinute = 0,
                 timeZoneId = "UTC", useSystemTimeZone = false,
@@ -261,6 +266,45 @@ class AnalyticsUtilsTest {
         )
 
         assertEquals(0, uiState.averageCaffeinePerDayMg)
+    }
+
+    @Test
+    fun toleranceUsesHistoryBeforeSelectedWindowAndRespectsAccess() {
+        val entries = listOf(
+            testEntry(1, "2026-04-01T10:00:00Z", 400, "coffee"),
+            testEntry(2, "2026-04-09T08:00:00Z", 900, "coffee"),
+        )
+        val settings = UserSettings(timeZoneId = "UTC", useSystemTimeZone = false,
+            coachToleranceEnabled = true, coachToleranceSeedMg = 100)
+        val now = Instant.parse("2026-04-09T12:00:00Z").toEpochMilli()
+        val zone = java.time.ZoneId.of("UTC")
+        val date = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val expected = CaffeineExposureTolerance.timeline(entries, zone, settings.effectiveHalfLifeMinutes, 100,
+            date.atStartOfDay(zone).toInstant().toEpochMilli(), now).day(date, zone, now)!!
+        val state = buildAnalyticsUiState(entries, emptyList(), settings, AnalyticsRange.TODAY, now, includeTolerance = true)
+        assertEquals(expected.meanReferenceMg, state.dailyIntake.single().toleranceMg!!, 1e-10)
+        assertEquals(expected.aboveHours, state.dailyIntake.single().aboveToleranceHours!!, 1e-10)
+        assertEquals(expected.meanActiveMg, state.dailyIntake.single().meanActiveMg!!, 1e-10)
+        val home = ChartDataGenerator.generateChartData(entries, settings, now, includeTolerance = true)
+        assertEquals(expected.aboveHours, home.toleranceDays.getValue(date).aboveHours, 1e-9)
+        assertEquals(home.dataPoints.size, home.toleranceMg.size)
+        assertTrue(ChartDataGenerator.generateChartData(entries, settings, now).toleranceMg.isEmpty())
+        assertEquals(900.0, state.dailyIntake.single().sourceMg.values.sum(), 0.0)
+        assertEquals(null, buildAnalyticsUiState(entries, emptyList(), settings, AnalyticsRange.TODAY, now).dailyIntake.single().toleranceMg)
+        assertEquals(null, buildAnalyticsUiState(entries, emptyList(), settings.copy(coachToleranceEnabled = false),
+            AnalyticsRange.TODAY, now, includeTolerance = true).dailyIntake.single().toleranceMg)
+    }
+
+    @Test
+    fun noLogsInRangeStillProducesZeroSeriesAndNoFutureChartDates() {
+        val now = Instant.parse("2026-04-09T12:00:00Z").toEpochMilli()
+        val state = buildAnalyticsUiState(emptyList(), emptyList(),
+            UserSettings(timeZoneId = "UTC", useSystemTimeZone = false), AnalyticsRange.CUSTOM, now,
+            customStartDate = java.time.LocalDate.parse("2026-04-07"),
+            customEndDate = java.time.LocalDate.parse("2026-04-11"))
+        assertFalse(state.hasData)
+        assertEquals(3, state.dailyIntake.size)
+        assertEquals(listOf(0.0, 0.0, 0.0), buildIntakeSeries(state.dailyIntake, IntakeAggregation.DAY).map { it.averageMg })
     }
 
     private fun testPreset(

@@ -2,6 +2,8 @@ package com.uc.caffeine.util
 
 import com.uc.caffeine.data.model.ConsumptionEntry
 import com.uc.caffeine.data.UserSettings
+import java.time.Instant
+import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -57,7 +59,8 @@ object ChartDataGenerator {
     fun generateChartData(
         entries: List<ConsumptionEntry>,
         settings: UserSettings,
-        currentTime: Long = System.currentTimeMillis()
+        currentTime: Long = System.currentTimeMillis(),
+        includeTolerance: Boolean = false,
     ): ChartData {
         val bedtime = calculateNextBedtimeMillis(currentTime, settings)
         val baselineReturnTime = predictFutureBaselineReturnTime(
@@ -83,6 +86,18 @@ object ChartDataGenerator {
             endTime = endTime,
         )
 
+        val zone = settings.resolvedZoneId()
+        val firstDay = Instant.ofEpochMilli(domainStartTime).atZone(zone).toLocalDate()
+        val today = Instant.ofEpochMilli(currentTime).atZone(zone).toLocalDate()
+        val sleepTimeline = AdaptiveSleepReference.timeline(entries, settings, domainStartTime, endTime, currentTime)
+        val tolerance = sleepTimeline.takeIf { includeTolerance && settings.coachToleranceEnabled }
+        val toleranceDays = if (tolerance != null) buildMap {
+            var day = firstDay
+            while (!day.isAfter(today)) {
+                tolerance.day(day, zone, currentTime)?.let { put(day, it) }
+                day = day.plusDays(1)
+            }
+        } else emptyMap()
         return ChartData(
             dataPoints = dataPoints,
             consumptionMarkers = buildConsumptionMarkers(
@@ -92,10 +107,16 @@ object ChartDataGenerator {
                 currentTime = currentTime,
                 dataPoints = dataPoints,
             ),
-            thresholdLevel = settings.sleepThresholdMg.toDouble(),
+            thresholdLevel = AdaptiveSleepReference.at(settings, sleepTimeline?.at(bedtime)),
             bedtimeMillis = bedtime,
             currentTimeMillis = currentTime,
             domainStartMillis = domainStartTime,
+            toleranceMg = tolerance?.let { model -> dataPoints.map { model.at(it.timestampMillis).referenceMg } }.orEmpty(),
+            toleranceDays = toleranceDays,
+            feedbackLearningActive = tolerance?.at(currentTime)?.feedbackLearningActive ?: false,
+            adaptiveSleepMg = sleepTimeline?.let { model -> dataPoints.map {
+                AdaptiveSleepReference.at(settings, model.at(it.timestampMillis))
+            } }.orEmpty(),
         )
     }
 
@@ -151,7 +172,8 @@ object ChartDataGenerator {
     fun generateContributionDetail(
         entry: ConsumptionEntry,
         settings: UserSettings,
-        currentTime: Long = System.currentTimeMillis()
+        currentTime: Long = System.currentTimeMillis(),
+        allEntries: List<ConsumptionEntry> = listOf(entry),
     ): ConsumptionContributionDetail {
         val intervalMillis = BASE_INTERVAL_MILLIS
         val peakTime = CaffeineCalculator.calculatePeakTime(
@@ -218,7 +240,7 @@ object ChartDataGenerator {
             peakContributionMg = peakContribution,
             currentContributionMg = currentContribution,
             totalContributionMg = entry.caffeineMg.toDouble(),
-            thresholdLevel = settings.sleepThresholdMg.toDouble(),
+            thresholdLevel = AdaptiveSleepReference.at(allEntries, settings, calculateNextBedtimeMillis(currentTime, settings), currentTime),
             currentTimeMillis = currentTime,
         )
     }
@@ -467,6 +489,10 @@ data class ChartData(
     val bedtimeMillis: Long,
     val currentTimeMillis: Long,
     val domainStartMillis: Long,
+    val toleranceMg: List<Double> = emptyList(),
+    val toleranceDays: Map<LocalDate, CaffeineExposureTolerance.Daily> = emptyMap(),
+    val adaptiveSleepMg: List<Double> = emptyList(),
+    val feedbackLearningActive: Boolean = false,
 )
 
 data class ChartMarkerEntry(

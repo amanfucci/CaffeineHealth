@@ -4,59 +4,52 @@
 
 <h1 align="center">Caffeine Health</h1>
 
-> **This repository hosts a divergent fork of [ohuc/CaffeineHealth](https://github.com/ohuc/CaffeineHealth).** The fork's experimental app lives on the [feature branch](https://github.com/amanfucci/CaffeineHealth/tree/feature/analytics-time-series), where the README describes the changes, shows screenshots, and discloses how ChatGPT and Codex assisted. The documentation and store links below describe the upstream app.
->
-> [Fork README and screenshots](https://github.com/amanfucci/CaffeineHealth/blob/feature/analytics-time-series/README.md) · [Fork debug APK](https://github.com/amanfucci/CaffeineHealth/releases/tag/2.6.0-30-nov-backup-folders) · [Compare with upstream](https://github.com/ohuc/CaffeineHealth/compare/master...amanfucci:feature/analytics-time-series)
+## About this fork
 
-<p align="center">
-  <b>Track your caffeine. Protect your sleep.</b>
-</p>
+**amanfucci/CaffeineHealth is a divergent fork of [ohuc/CaffeineHealth](https://github.com/ohuc/CaffeineHealth).** The independent development branch, [`feature/analytics-time-series`](https://github.com/amanfucci/CaffeineHealth/tree/feature/analytics-time-series), contains experimental analytics, caffeine and sleep models, and model-inclusive backups. [Compare the two branches](https://github.com/ohuc/CaffeineHealth/compare/master...amanfucci:feature/analytics-time-series)
 
-<p align="center">
-  <a href="https://github.com/ohuc/CaffeineHealth/releases/latest">
-    <img src="https://img.shields.io/github/v/release/ohuc/CaffeineHealth?logo=github&labelColor=1a1a1a" alt="GitHub release" />
-  </a>
-  <a href="https://f-droid.org/packages/com.uc.caffeine">
-    <img src="https://img.shields.io/f-droid/v/com.uc.caffeine?logo=f-droid&labelColor=1a1a1a" alt="F-Droid" />
-  </a>
-  <a href="https://github.com/ohuc/CaffeineHealth/blob/master/LICENSE">
-    <img src="https://img.shields.io/github/license/ohuc/CaffeineHealth?logo=gnu&color=blue&labelColor=1a1a1a" alt="License" />
-  </a>
-  <img src="https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white&labelColor=1a1a1a" alt="Platform" />
-  <img src="https://img.shields.io/badge/Min%20SDK-31-brightgreen&labelColor=1a1a1a" alt="Min SDK" />
-  <a href="https://github.com/sponsors/ohuc">
-    <img src="https://img.shields.io/github/sponsors/ohuc?logo=githubsponsors&logoColor=ea4aaa&label=Sponsors&labelColor=1a1a1a" alt="GitHub Sponsors" />
-  </a>
-</p>
+- **Try the fork:** [Download the FOSS debug preview](https://github.com/amanfucci/CaffeineHealth/releases/tag/2.6.0-30-nov-backup-folders).
+- **Get upstream Caffeine Health:** [GitHub](https://github.com/ohuc/CaffeineHealth/releases/latest) · [F-Droid](https://f-droid.org/packages/com.uc.caffeine/) · [IzzyOnDroid](https://apt.izzysoft.de/packages/com.uc.caffeine).
+- **Development history:** [Upstream PR #69](https://github.com/ohuc/CaffeineHealth/pull/69) was closed without merging. [Fork issues](https://github.com/amanfucci/CaffeineHealth/issues) · [Build workflow](.github/workflows/build-apk.yml).
 
-<p align="center">
-  <a href="https://github.com/ohuc/CaffeineHealth/releases/latest">
-    <img src="https://raw.githubusercontent.com/rubenpgrady/get-it-on-github/refs/heads/main/get-it-on-github.png" alt="Get it on GitHub" width="200" />
-  </a>
-  <a href="https://f-droid.org/packages/com.uc.caffeine">
-    <img src="https://f-droid.org/badge/get-it-on.png" alt="Get it on F-Droid" width="200" />
-  </a>
-</p>
+### AI disclosure
 
-<p align="center">
-  <a href="https://apt.izzysoft.de/packages/com.uc.caffeine">
-    <img src="https://gitlab.com/IzzyOnDroid/repo/-/raw/master/assets/IzzyOnDroidButtonGreyBorder_nofont.png" alt="Get it on IzzyOnDroid" width="200" />
-  </a>
-</p>
+OpenAI ChatGPT and Codex assisted with feature design, Kotlin implementation, documentation, tests, and preparing debug releases. The releases include selected textual prompts that describe the work. The app's predictive model runs locally on logged data and optional feedback. [Integration prompts](https://github.com/amanfucci/CaffeineHealth/releases/download/2.6.0-30-nov-model-backup/ai-prompts.md) · [Daily backup and image prompt](https://github.com/amanfucci/CaffeineHealth/releases/download/2.6.0-30-nov-daily-backup/ai-prompts.md) · [Folder-picker prompt](https://github.com/amanfucci/CaffeineHealth/releases/download/2.6.0-30-nov-backup-folders/ai-prompts.md)
 
-<p align="center">
-  <a href="https://hosted.weblate.org/engage/caffeine-health/">
-    <img src="https://hosted.weblate.org/widget/caffeine-health/strings/287x66-grey.png" alt="Translation status" />
-  </a>
-</p>
+## What changed in the fork
 
----
+| Area | Changes |
+| --- | --- |
+| **Analytics** | Day, week, and month time series for logged intake. See source breakdowns, averages over elapsed calendar days or logged days, and optional estimates of active exposure, adaptation, and time above the adaptation reference. [Exposure and chart semantics](docs/exposure-tolerance.md) |
+| **Home and history** | The Home chart can show active caffeine, an experimental exposure-adaptation reference, and the bedtime reference. Editing a custom drink image updates how matching history entries display while retaining their recorded consumption details. [Implementation history](https://github.com/ohuc/CaffeineHealth/pull/69) |
+| **Automatic exposure model** | The app starts from a five-hour half-life. A candidate can replace that prior after comparison against the prior and simple baselines on later dates. The selected parameter also feeds forecasts, analytics, and widgets. [Selection rules](docs/automatic-pk-model.md) |
+| **Optional profile and feedback** | Set body weight, habitual intake, and mg/kg chart display. From Home, log multiple optional questionnaires per day about perceived effect, symptoms, and sleep. When permitted, a matching Health Connect session can fill in sleep duration at save time. [Current profile and feedback inputs](docs/automatic-pk-model.md#feedback-and-profile) |
+| **Adaptation and sleep estimates** | Separate local recurrent readouts learn from earlier effect and sleep reports. Their bounded corrections are gated by comparisons with baseline predictions. [Automatic model and limitations](docs/automatic-pk-model.md) |
+| **Model-inclusive JSON** | **Settings → Connections & data → My Data** separates **Legacy backups (v1)** and **Model backups (v2)**. V2 stores a verifiable trained-model checkpoint and available custom drink images. A v2 merge combines histories and retrains. The JSON is plaintext, and the 10 MiB size cap includes embedded images. [Formats and restoration](docs/model-backups.md) |
+| **Daily local backups** | Under **Model backups (v2)**, enable **Daily local backups** and use **Backup folder** to choose a writable local folder. The default is **Downloads/CaffeineHealth Backups**. Rotation keeps the seven newest completed automatic copies from the app in the active destination. Folder changes leave existing files in place. Android can defer scheduled work. [Scheduling, folder access, and retention](docs/model-backups.md#automatic-daily-backups) |
 
-Caffeine Health is a beautifully designed Android app that helps you understand how your caffeine intake affects your body throughout the day, and whether that late-afternoon espresso might cost you sleep tonight.
+## Model interpretation
 
-Log drinks from a curated catalog, watch your active caffeine level in real time on a 24-hour curve, and get a personalized sleep forecast based on your unique metabolism.
+The charts estimate active caffeine from logged intake. The adaptation curve summarizes past exposure, and the sleep curve uses an experimental comparison level. Physiological tolerance, measured concentration, and clinical safety require different evidence. The internal prediction gates check historical errors, and independent prospective validation remains outstanding. [Model assumptions and falsification criteria](docs/automatic-pk-model.md) · [Reported variation in caffeine pharmacokinetics](https://pmc.ncbi.nlm.nih.gov/articles/PMC8914174/) · [Caffeine and subsequent sleep systematic review](https://doi.org/10.1016/j.smrv.2023.101764)
 
-## 📱 Screenshots
+## Fork screenshots
+
+Captured on an Android 12 emulator running the published FOSS debug preview, with example drink entries. Tap an image to open it at full size. [Analytics and backups capture](https://github.com/amanfucci/CaffeineHealth/actions/runs/47068735539) · [Home and feedback capture](https://github.com/amanfucci/CaffeineHealth/actions/runs/47118399290)
+
+<table>
+  <tr>
+    <td align="center"><a href="screenshots/fork/home.png"><img src="screenshots/fork/home.png" width="220" alt="Home chart with active caffeine, adaptation and sleep references" /></a><br><b>Home exposure chart</b></td>
+    <td align="center"><a href="screenshots/fork/analytics.png"><img src="screenshots/fork/analytics.png" width="220" alt="Analytics intake chart with day, week, month and source controls" /></a><br><b>Intake analytics</b></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="screenshots/fork/feedback.png"><img src="screenshots/fork/feedback.png" width="220" alt="Optional caffeine and sleep feedback questionnaire" /></a><br><b>Repeated feedback</b></td>
+    <td align="center"><a href="screenshots/fork/backups.png"><img src="screenshots/fork/backups.png" width="220" alt="My Data with legacy v1, model v2, daily backups and backup folder controls" /></a><br><b>Model and daily backups</b></td>
+  </tr>
+</table>
+
+## Upstream screenshots
+
+These captures show the upstream app and its original navigation.
 
 <table align="center">
   <tr>
@@ -69,12 +62,12 @@ Log drinks from a curated catalog, watch your active caffeine level in real time
 
 ---
 
-## ✨ Features
+## Core app features
 
 ### 🏠 Dashboard
 - **Live caffeine curve:** a smooth 24-hour chart showing your active caffeine level, updated in real time
 - **Emoji markers:** each logged drink appears on the chart with its emoji for quick visual reference
-- **Sleep forecast:** see how much caffeine will still be active at your bedtime and whether it crosses your safe threshold
+- **Sleep forecast:** compare the estimated active caffeine at bedtime with the bedtime reference
 - **Today's total:** at-a-glance milligram count for everything consumed today
 - **Drink detail sheet:** tap any logged drink to see its contribution curve, peak level, current level, and total impact over time
 - **Quick actions:** edit, duplicate, or delete entries directly from the detail sheet
@@ -86,15 +79,9 @@ Log drinks from a curated catalog, watch your active caffeine level in real time
 - **Custom serving sizes:** adjust caffeine amount and timing before logging
 - **Recent servings:** your latest servings as one-tap shortcuts (choose how many in Settings → Look & feel → Appearance)
 
-### 🧬 Personalized Onboarding
-- **Guided profiling flow:** set your age range, weight, bedtime, sleep sensitivity, lifestyle factors, and relevant medications
-- **Pharmacokinetic modeling:** the app calculates a personalized caffeine half-life based on real-world factors (smoking, alcohol, CYP1A2 inhibitors and inducers)
-- **Science-backed sources:** every lifestyle adjustment links to its pharmacological source
-- **Skip-friendly:** sensible defaults if you prefer to get started immediately
-
 ### ⚙️ Settings
 - **Half-life tuning:** fine-tune your caffeine metabolism rate
-- **Bedtime configuration:** set your typical sleep time for accurate forecasts
+- **Bedtime configuration:** set the time used for bedtime forecasts
 - **Sleep threshold:** define the milligram level you consider safe before bed
 - **Appearance:** theme and display preferences
 - **Date & time format:** 12-hour / 24-hour clock, date format customization
@@ -174,59 +161,19 @@ The app follows a **single-activity MVVM** pattern:
 
 ---
 
-## 🔬 Caffeine Science
+## Build and test the fork
 
-The app uses a **one-compartment oral pharmacokinetic model**:
-
-- **Absorption and elimination:** a Bateman equation with gastric smoothing combines uptake and exponential decay; drinks are split into minute-sized doses over their consumption duration
-- **Half-life setting:** your personal half-life controls the elimination rate
-- **Half-life personalization:** computed from age, weight, smoking, alcohol, liver health, and CYP1A2-inhibiting medications during onboarding
-
-This keeps the curve and sleep forecast grounded in real pharmacology while remaining practical for daily use.
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-
-- **Android Studio** Ladybug (2024.3) or newer
-- **JDK 21** (used by the repository's CI; Java/Kotlin bytecode targets 11)
-- **Android SDK 36** installed via SDK Manager
-
-### Build & Run
+Use JDK 21, the Android SDK with compile platform 37, and the checked-in Gradle wrapper. The app runs on Android 12 (API 31) or later and targets API 36. [Gradle configuration](app/build.gradle.kts) · [CI configuration](.github/workflows/build-apk.yml)
 
 ```bash
-# Clone the repository
-git clone https://github.com/ohuc/CaffeineHealth.git
+git clone --branch feature/analytics-time-series https://github.com/amanfucci/CaffeineHealth.git
 cd CaffeineHealth
-
-# Open in Android Studio and sync Gradle, or build from CLI:
-./gradlew :app:assembleFossDebug
-
-# Install on a connected device / emulator:
-./gradlew :app:installFossDebug
+./gradlew :app:testFossDebugUnitTest :app:testPlayDebugUnitTest :app:verifyTranslations :app:assembleFossDebug
 ```
 
-> **Note:** The app requires Android 12 (API 31) or higher. `compileSdk` targets API 36 - use an emulator with API 31+ to run it.
+The APK is written to `app/build/outputs/apk/foss/debug/app-foss-debug.apk`. Run `./gradlew :app:installFossDebug` to install it on a connected Android device or emulator. The source also has a `play` flavor with optional Play services.
 
-There are two editions built from the same source: `foss` (GitHub, F-Droid, IzzyOnDroid; every feature free, no proprietary SDKs) and `play` (Google Play). Check both before a release:
-
-```bash
-./gradlew :app:testFossDebugUnitTest :app:testPlayDebugUnitTest :app:verifyTranslations
-```
-
-### Release checklist
-
-1. Pull the latest translation changes from Weblate into a clean working tree on `master`.
-2. Bump `versionName` and increase `versionCode` in `app/build.gradle.kts`, and add `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`, in one commit. All other release source must already be committed.
-3. Tag that exact commit as `v<versionName>` (for example `v2.6.0`), push the commit and tag, and wait for **Verify release tag** to pass.
-4. With HEAD at the tag and nothing modified, run **Build → Clean Project**, then **Build → Generate Signed App Bundle or APK** in Android Studio: an APK for the `fossRelease` variant, and an App Bundle for `playRelease`. Clean immediately before building; an incremental build is not reproducible.
-5. Attach the FOSS APK to a **draft** GitHub release, renamed to `app-release.apk`. F-Droid and IzzyOnDroid download it by that name.
-6. Run **Verify reproducible build** for that tag. It rebuilds the FOSS APK from source and publishes the draft only if it matches. Never replace a published APK or move a published tag; ship a new patch instead.
-7. Upload the Play App Bundle to Google Play.
-
-The unsigned `fossRelease` build is what F-Droid and IzzyOnDroid verify against. Both editions keep the application ID `com.uc.caffeine`; Android only updates an install in place when the new APK is signed with the same certificate.
+The published preview passed 348 FOSS and 408 Play unit tests locally. The FOSS CI job also ran its unit tests and built the attached APK. The production reproducibility workflow expects `app-release.apk`, and the preview was published with a debug APK. See the release for instrumentation limits and signing details. Android requires compatible signing certificates for in-place updates. Export a backup before uninstalling an existing build to change signing keys. [Preview release and verification](https://github.com/amanfucci/CaffeineHealth/releases/tag/2.6.0-30-nov-backup-folders) · [Android app signing](https://developer.android.com/studio/publish/app-signing)
 
 ### Project Structure
 
@@ -292,9 +239,9 @@ You can contribute to this project even if you are not a developer by helping in
 
 ---
 
-## 💖 Support Development
+## 💖 Support upstream development
 
-Caffeine Health is free, open source and has no ads. If it helps you, you can support its development through [GitHub Sponsors](https://github.com/sponsors/ohuc), monthly or as a one-time amount. Sponsorship is entirely voluntary and never unlocks app features: the app works the same whether you sponsor or not.
+Caffeine Health is free, open source and has no ads. If it helps you, you can support the upstream project's development through [GitHub Sponsors](https://github.com/sponsors/ohuc), monthly or as a one-time amount. Sponsorship is entirely voluntary and never unlocks app features: the app works the same whether you sponsor or not.
 
 <a href="https://github.com/sponsors/ohuc">
   <img src="https://img.shields.io/badge/Sponsor%20on%20GitHub-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor ohuc on GitHub" />
@@ -319,7 +266,7 @@ Starring the repo, reporting bugs and [translating](https://hosted.weblate.org/e
 
 ---
 
-## ⭐ Star History
+## ⭐ Upstream star history
 
 <a href="https://star-history.com/#ohuc/CaffeineHealth&Date">
  <picture>
@@ -338,6 +285,8 @@ This project is licensed under the GNU General Public License v3.0 - see the [LI
 ---
 
 ## 🙏 Acknowledgments
+
+Caffeine Health originated with [ohuc and upstream contributors](https://github.com/ohuc/CaffeineHealth/graphs/contributors).
 
 - [Vico](https://github.com/patrykandpatrick/vico) - beautiful charting library for Compose
 - [Coil](https://coil-kt.github.io/coil/) - fast image loading for Kotlin

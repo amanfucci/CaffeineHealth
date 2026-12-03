@@ -2,9 +2,9 @@
 
 ## This branch
 
-- Branch name at inventory time: `master`. Inventory date: 2026-12-03.
-- Source snapshot immediately before the documentation commit: [`77c2380c97ebfd4f1989e8a39145effb05a766da`](https://github.com/amanfucci/CaffeineHealth/commit/77c2380c97ebfd4f1989e8a39145effb05a766da). Determine the current HEAD using `git rev-parse HEAD`.
-- Fork landing branch with baseline app code and a README pointer. This branch lacks the fork-specific model and daily-backup additions. Historical test and release results below refer to the named source snapshots. This documentation change did not rerun the app build.
+- Branch name at inventory time: `feature/analytics-time-series`. Inventory date: 2026-12-03.
+- Source snapshot immediately before the documentation commit: [`78e446ef36cb8e7e833e95e0ffaf69eb870289c2`](https://github.com/amanfucci/CaffeineHealth/commit/78e446ef36cb8e7e833e95e0ffaf69eb870289c2). Determine the current HEAD using `git rev-parse HEAD`.
+- Active feature line with combined analytics and models, portable images, daily backups, folder selection, and fork README screenshots. Historical test and release results below refer to the named source snapshots. This documentation change did not rerun the app build.
 
 ## How to interpret this snapshot
 

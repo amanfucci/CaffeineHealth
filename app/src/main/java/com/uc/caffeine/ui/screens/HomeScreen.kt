@@ -270,7 +270,8 @@ fun HomeScreen(
         }
     }
 
-    val chartHeight = 300.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val homeToleranceAvailable = coachAllowed && userSettings.coachToleranceEnabled && chartData.toleranceMg.isNotEmpty()
+    val chartHeight = (if (homeToleranceAvailable && userSettings.homeViewMode == HomeViewMode.GRAPH) 348.dp else 300.dp) * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
     // The chart card's height comes from the caller: fixed in the phone list, filling the pane
     // in a side-by-side or tabletop layout.
     val chartCard: @Composable (Modifier) -> Unit = { cardModifier ->
@@ -295,29 +296,32 @@ fun HomeScreen(
                         label = "home_view_mode",
                     ) { viewMode ->
                         when (viewMode) {
-                            HomeViewMode.GRAPH -> CaffeineChart(
-                                chartData = chartData,
-                                modelProducer = viewModel.chartModelProducer,
-                                userSettings = userSettings,
-                                liveNowMillis = liveNowMillis,
-                                currentCaffeineLevel = currentLevel,
-                                predictedBedtimeCaffeineLevel = bedtimeForecast.first,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 12.dp),
-                                onEntryClick = { entryId ->
-                                    val entry = groupedConsumptionEntries.values
-                                        .flatten()
-                                        .find { it.id == entryId }
-                                    if (entry != null) {
-                                        haptics.navigation()
-                                        selectedEntryId = entry.id
+                            HomeViewMode.GRAPH -> Column(Modifier.fillMaxSize()) {
+                                CaffeineChart(
+                                    chartData = chartData,
+                                    modelProducer = viewModel.chartModelProducer,
+                                    userSettings = userSettings,
+                                    liveNowMillis = liveNowMillis,
+                                    currentCaffeineLevel = currentLevel,
+                                    predictedBedtimeCaffeineLevel = bedtimeForecast.first,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .padding(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 12.dp),
+                                    onEntryClick = { entryId ->
+                                        val entry = groupedConsumptionEntries.values
+                                            .flatten()
+                                            .find { it.id == entryId }
+                                        if (entry != null) {
+                                            haptics.navigation()
+                                            selectedEntryId = entry.id
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                             HomeViewMode.CIRCULAR -> CaffeineCircularView(
                                 currentMg = currentLevel,
-                                maxMg = userSettings.sleepThresholdMg.toDouble(),
+                                maxMg = chartData.thresholdLevel,
                                 trend = caffeineTrend,
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -868,12 +872,13 @@ private fun DeleteLoggedEntryDialog(
 private fun SleepForecastCard(
     caffeineAtBedtimeMg: Double,
     userSettings: UserSettings,
+    sleepReferenceMg: Double,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val (containerColor, contentColor) = when {
-        caffeineAtBedtimeMg < userSettings.sleepThresholdMg ->
+        caffeineAtBedtimeMg <= sleepReferenceMg ->
             colorScheme.primaryContainer to colorScheme.onPrimaryContainer
-        caffeineAtBedtimeMg < userSettings.sleepThresholdMg * 1.5 ->
+        caffeineAtBedtimeMg < sleepReferenceMg * 1.5 ->
             colorScheme.tertiaryContainer to colorScheme.onTertiaryContainer
         else -> colorScheme.errorContainer to colorScheme.onErrorContainer
     }
@@ -893,8 +898,8 @@ private fun SleepForecastCard(
         ) {
             Icon(
                 imageVector = when {
-                    caffeineAtBedtimeMg < userSettings.sleepThresholdMg -> Icons.Default.CheckCircle
-                    caffeineAtBedtimeMg < userSettings.sleepThresholdMg * 1.5 -> Icons.Default.Warning
+                    caffeineAtBedtimeMg <= sleepReferenceMg -> Icons.Default.CheckCircle
+                    caffeineAtBedtimeMg < sleepReferenceMg * 1.5 -> Icons.Default.Warning
                     else -> Icons.Default.Cancel
                 },
                 contentDescription = null,
@@ -909,9 +914,9 @@ private fun SleepForecastCard(
                 )
                 Text(
                     text = when {
-                        caffeineAtBedtimeMg < userSettings.sleepThresholdMg ->
+                        caffeineAtBedtimeMg <= sleepReferenceMg ->
                             stringResource(R.string.sleep_forecast_safe, formatBedtime(userSettings))
-                        caffeineAtBedtimeMg < userSettings.sleepThresholdMg * 1.5 ->
+                        caffeineAtBedtimeMg < sleepReferenceMg * 1.5 ->
                             stringResource(R.string.sleep_forecast_may_affect, caffeineAtBedtimeMg.toInt())
                         else ->
                             stringResource(R.string.sleep_forecast_disruption, caffeineAtBedtimeMg.toInt())

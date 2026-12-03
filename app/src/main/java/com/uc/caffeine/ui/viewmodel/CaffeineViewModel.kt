@@ -11,6 +11,7 @@ import com.uc.caffeine.data.HealthConnectManager
 import com.uc.caffeine.data.LastNightSleep
 import com.uc.caffeine.data.CaffeineDatabase
 import com.uc.caffeine.data.Cyp1a2Genotype
+import com.uc.caffeine.data.DailyBackupStatus
 import com.uc.caffeine.data.HormonalStatus
 import com.uc.caffeine.data.NewFeature
 import com.uc.caffeine.data.ProfileFactors
@@ -69,6 +70,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -158,10 +160,28 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
     private val settingsRepo = SettingsRepository(application)
     val healthConnectManager = HealthConnectManager(application)
 
-    private val backupManager = com.uc.caffeine.data.BackupManager(logDao, presetDao, unitDao, settingsRepo)
+    private val backupManager = com.uc.caffeine.data.BackupManager(db, settingsRepo, application.filesDir)
 
     private val _myDataState = MutableStateFlow<MyDataUiState>(MyDataUiState.Idle)
     val myDataState: StateFlow<MyDataUiState> = _myDataState.asStateFlow()
+    internal val dailyBackupStatus = settingsRepo.dailyBackupStatus
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DailyBackupStatus())
+
+    internal fun updateDailyBackupEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setDailyBackupEnabled(enabled) }
+    }
+
+    internal fun changeDailyBackupFolder(tree: Uri?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                settingsRepo.changeDailyBackupFolder(tree)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                onExportError(getApplication<Application>().getString(R.string.daily_local_backup_folder_error))
+            }
+        }
+    }
     // A backup can be much larger than the saved-instance-state Bundle. Keep the pending
     // import in the ViewModel while the owner chooses merge/replace across window changes.
     private val _pendingImportJson = MutableStateFlow<String?>(null)
@@ -174,9 +194,10 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
         initialValue = settingsRepo.defaultSettings
     )
 
-    val userSettings = combine(savedUserSettings, accessSnapshot) { settings, _ ->
-        settings.withEffectiveAccess(distributionServices.featureAccess)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, settingsRepo.defaultSettings.withEffectiveAccess(distributionServices.featureAccess))
+    private val allConsumptionEntries = logDao.getAllEntries()
+    val userSettings = combine(savedUserSettings, accessSnapshot, allConsumptionEntries) { settings, _, entries ->
+        com.uc.caffeine.util.HalfLifeModelSelection.resolve(settings.withEffectiveAccess(distributionServices.featureAccess), entries, System.currentTimeMillis())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, settingsRepo.defaultSettings.withEffectiveAccess(distributionServices.featureAccess))
 
     val isUserSettingsLoaded: StateFlow<Boolean> = settingsRepo.settingsFlow
         .map { true }
@@ -242,7 +263,7 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
     val homeScreenEvents: Flow<HomeScreenUiEvent> = homeScreenEventsChannel.receiveAsFlow()
 
     private val allDrinkPresets = presetDao.getAllPresets()
-    private val allConsumptionEntries = logDao.getAllEntries()
+    val allEntriesSnapshot = allConsumptionEntries.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val isDrinkCatalogLoading: StateFlow<Boolean> = allDrinkPresets
         .map { false }
@@ -433,7 +454,12 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
     ) { entries, settings, now, lastNight, _ ->
         if (!settings.caffeineCoachEnabled) return@combine null
         distributionServices.featureAccess.withFeature(ProFeature.Coach) {
-            CaffeineCoach.recommend(buildCoachInput(entries, settings, now, lastNight))
+            if (settings.coachToleranceEnabled || settings.hasPkContext) {
+                val review = com.uc.caffeine.util.ExposureReview.forecast(entries, settings, now,
+                    calculateNextBedtimeMillis(now, settings))
+                CoachRecommendation.Hold(com.uc.caffeine.util.CoachReason.EXPOSURE_REVIEW,
+                    lastNight != null, 0, review)
+            } else CaffeineCoach.recommend(buildCoachInput(entries, settings, now, lastNight))
         }
     }.flowOn(Dispatchers.Default)
         .stateIn(
@@ -442,20 +468,16 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
             initialValue = null,
         )
 
-    /** The Coach's current tolerance baseline in mg/day, or null while tolerance is off. */
-    val coachToleranceMgPerDay: StateFlow<Int?> = combine(
+    /** Current exposure-adaptation estimate in mg, or null while tolerance is off. */
+    val coachToleranceMg: StateFlow<Int?> = combine(
         allConsumptionEntries,
         userSettings,
         chartTickerFlow,
         accessSnapshot,
     ) { entries, settings, now, _ ->
         if (!settings.coachToleranceEnabled || !distributionServices.featureAccess.canUse(ProFeature.Coach)) return@combine null
-        CaffeineTolerance.toleranceMgPerDay(
-            entries = entries,
-            nowMillis = now,
-            zoneId = settings.resolvedZoneId(),
-            seedMgPerDay = settings.coachToleranceSeedMg,
-        ).roundToInt()
+        com.uc.caffeine.util.AdaptiveSleepReference.timeline(entries, settings, now, now, now)
+            ?.at(now)?.referenceMg?.roundToInt()
     }.flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
@@ -478,7 +500,9 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
             entries = recentEntries,
             halfLifeMinutes = settings.effectiveHalfLifeMinutes,
             absorptionRateMinutes = settings.absorptionRateMinutes,
-            sleepThresholdMg = settings.sleepThresholdMg,
+            sleepThresholdMg = com.uc.caffeine.util.AdaptiveSleepReference.at(entries,
+                settings.copy(coachToleranceEnabled = settings.coachToleranceEnabled && distributionServices.featureAccess.canUse(ProFeature.Coach)),
+                calculateNextBedtimeMillis(nowMillis, settings), nowMillis).toInt(),
             bedtimeMillis = calculateNextBedtimeMillis(nowMillis, settings),
             wakeMillis = lastNight?.wakeMillis ?: estimatedWakeMillis(nowMillis, settings, zoneId),
             lastNightSleepMinutes = lastNight?.asleepMinutes,
@@ -568,12 +592,14 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
     val chartData: StateFlow<ChartData> = combine(
         allConsumptionEntries,
         chartTickerFlow,
-        userSettings
-    ) { entries, currentTime, settings ->
+        userSettings,
+        accessSnapshot,
+    ) { entries, currentTime, settings, _ ->
         ChartDataGenerator.generateChartData(
             entries = entries,
             settings = settings,
-            currentTime = currentTime
+            currentTime = currentTime,
+            includeTolerance = distributionServices.featureAccess.canUse(ProFeature.Coach),
         )
     }.flowOn(Dispatchers.Default)
     .stateIn(
@@ -606,6 +632,7 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
             customStartDate = values[5] as? java.time.LocalDate,
             customEndDate = values[6] as? java.time.LocalDate,
             includeExtendedHistory = distributionServices.featureAccess.canUse(ProFeature.ExtendedAnalytics),
+            includeTolerance = distributionServices.featureAccess.canUse(ProFeature.Coach),
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(
@@ -690,7 +717,7 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
                 startedAtMillis = System.currentTimeMillis(),
                 durationMinutes = userSettings.value.defaultDurationFor(preset),
             )
-            val newId = logDao.logDrink(entry)
+            val newId = db.logWithCurrentCustomImage(entry)
             triggerWidgetRefresh()
             val settings = userSettings.value
             if (settings.healthConnectEnabled) {
@@ -718,7 +745,7 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
                 durationMinutes = durationMinutes,
                 drinkName = drinkName,
             )
-            val newId = logDao.logDrink(entry)
+            val newId = db.logWithCurrentCustomImage(entry)
             triggerWidgetRefresh()
             addScreenEventsChannel.send(AddScreenUiEvent.DrinkLogged(drinkName))
             val settings = userSettings.value
@@ -753,7 +780,7 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
                 startedAtMillis = System.currentTimeMillis(),
                 durationMinutes = resolvedDurationMinutes,
             )
-            val newId = logDao.logDrink(entry)
+            val newId = db.logWithCurrentCustomImage(entry)
             triggerWidgetRefresh()
             addScreenEventsChannel.send(AddScreenUiEvent.DrinkLogged(recent.drinkName))
             if (settings.healthConnectEnabled) {
@@ -794,8 +821,9 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
     ): ConsumptionContributionDetail {
         return ChartDataGenerator.generateContributionDetail(
             entry = entry,
-            settings = userSettings.value,
-            currentTime = currentTimeMillis
+            settings = userSettings.value.let { it.copy(coachToleranceEnabled = it.coachToleranceEnabled && distributionServices.featureAccess.canUse(ProFeature.Coach)) },
+            currentTime = currentTimeMillis,
+            allEntries = allEntriesSnapshot.value,
         )
     }
 
@@ -846,7 +874,7 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
                 startedAtMillis = System.currentTimeMillis(),
                 healthConnectRecordId = null,
             )
-            val newId = logDao.logDrink(duplicate)
+            val newId = db.logWithCurrentCustomImage(duplicate)
             triggerWidgetRefresh()
             homeScreenEventsChannel.send(
                 HomeScreenUiEvent.LogActionCompleted("Logged ${entry.drinkName} again")
@@ -927,12 +955,6 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
     }
 
     // Settings update functions
-    fun updateHalfLife(hours: Int) {
-        viewModelScope.launch {
-            settingsRepo.updateHalfLife(hours * 60) // Convert hours to minutes
-        }
-    }
-
     fun updateSleepTime(hour: Int, minute: Int) {
         viewModelScope.launch {
             settingsRepo.updateSleepTime(hour, minute)
@@ -949,12 +971,6 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
 
     fun clearWeeklySleepRotaEntry(day: java.time.DayOfWeek) {
         viewModelScope.launch { settingsRepo.clearWeeklySleepRotaEntry(day) }
-    }
-
-    fun updateSleepThreshold(milligrams: Int) {
-        viewModelScope.launch {
-            settingsRepo.updateSleepThreshold(milligrams)
-        }
     }
 
     fun updateThemeMode(themeMode: ThemeMode) {
@@ -1108,6 +1124,33 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             settingsRepo.updateCaffeineCoachEnabled(enabled)
         }
+    }
+
+    fun recordExposureFeedback(feedback: com.uc.caffeine.util.ExposureFeedback) {
+        if (!distributionServices.featureAccess.canUse(ProFeature.Coach)) return
+        viewModelScope.launch {
+            // Explicit feedback save only. Match an authorized sleep session to the user's reported bedtime.
+            val settings = userSettings.value
+            val session = if (feedback.sleepStartMillis > 0 && feedback.sleepDurationMinutes < 0 &&
+                settings.healthConnectEnabled && settings.hcSleepEnabled) runCatching {
+                healthConnectManager.readLastNightSleep(settings.resolvedZoneId())
+            }.getOrNull() else null
+            val matched = session?.takeIf { kotlin.math.abs(it.bedtimeMillis - feedback.sleepStartMillis) <= 2 * 3_600_000L &&
+                it.wakeMillis <= feedback.timeMillis && it.asleepMinutes in 0..1440 &&
+                it.asleepMinutes * 60_000L <= feedback.timeMillis - feedback.sleepStartMillis }
+            settingsRepo.recordExposureFeedback(if (matched != null) feedback.copy(sleepDurationMinutes = matched.asleepMinutes,
+                sleepDurationFromHealthConnect = true) else feedback)
+        }
+    }
+
+    fun clearExposureFeedback() {
+        viewModelScope.launch { settingsRepo.clearExposureFeedback() }
+    }
+
+    fun updateDisplayMgPerKg(enabled: Boolean) { viewModelScope.launch { settingsRepo.updateDisplayMgPerKg(enabled) } }
+    fun updateAdora2aGenotype(value: String) { viewModelScope.launch { settingsRepo.updateAdora2aGenotype(value) } }
+    fun updateCoachDailyCeiling(mg: Int) {
+        viewModelScope.launch { settingsRepo.updateCoachDailyCeiling(mg) }
     }
 
     fun updateCoachToleranceEnabled(enabled: Boolean) {
@@ -1314,14 +1357,7 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             settingsRepo.updateProfileFactor {
                 block()
-                // Recompute profile from all stored factors
-                val factors = toProfileFactors()
-                val answers = buildOnboardingAnswers(factors, userSettings.value)
-                if (answers?.isProfileReady() == true) {
-                    val profile = OnboardingProfileCalculator.calculateProfile(answers)
-                    this[SettingsKeys.HALF_LIFE_MINUTES] = profile.halfLifeMinutes
-                    this[SettingsKeys.SLEEP_THRESHOLD_MG] = profile.sleepThresholdMg
-                }
+                // Predictions are derived from observations, never reset by questionnaire coefficients.
             }
         }
     }
@@ -1377,7 +1413,7 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
     suspend fun copyCustomDrinkImage(uri: Uri): String? {
         return withContext(Dispatchers.IO) {
             try {
-                val dir = File(getApplication<Application>().filesDir, "custom_drinks")
+                val dir = File(getApplication<Application>().filesDir, com.uc.caffeine.data.CUSTOM_DRINK_IMAGE_DIRECTORY)
                 dir.mkdirs()
                 val file = File(dir, "${System.currentTimeMillis()}.jpg")
                 getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
@@ -1458,6 +1494,7 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
         caffeineMg: Double,
         releaseMinutes: Int?,
     ) {
+        if (!preset.isCustom) return
         viewModelScope.launch {
             val updated = preset.copy(
                 name = name,
@@ -1468,9 +1505,8 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
                 defaultCaffeineMg = caffeineMg.toInt(),
                 releaseMinutes = releaseMinutes?.let(::coerceReleaseMinutes),
             )
-            presetDao.update(updated)
-            unitDao.deleteUnitsForDrink(preset.id)
-            unitDao.insert(
+            db.updateCustomDrinkAndHistory(
+                updated,
                 DrinkUnit(
                     drinkId = preset.id,
                     unitKey = unitKey,
@@ -1550,8 +1586,8 @@ class CaffeineViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
-    suspend fun createBackupJson(settings: UserSettings): String = withContext(Dispatchers.IO) {
-        backupManager.createBackup(settingsRepo.settingsFlow.first())
+    suspend fun createBackupJson(format: com.uc.caffeine.data.BackupFormat = com.uc.caffeine.data.BackupFormat.LEGACY): String = withContext(Dispatchers.IO) {
+        backupManager.createBackup(settingsRepo.settingsFlow.first(), format)
     }
 
     fun prepareBackupImport(json: String) {
