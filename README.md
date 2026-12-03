@@ -4,6 +4,9 @@
 
 <h1 align="center">Caffeine Health</h1>
 
+> This branch preserves a historical APK asset upload. For current fork behavior and installation, use the default branch and its release listing.
+> [Default branch](https://github.com/amanfucci/CaffeineHealth/tree/master) · [Fork previews](https://github.com/amanfucci/CaffeineHealth/releases)
+
 <p align="center">
   <b>Track your caffeine. Protect your sleep.</b>
 </p>
