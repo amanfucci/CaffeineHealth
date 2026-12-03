@@ -67,13 +67,16 @@ for sample in '0 Espresso 90' '2 Tea 45' '26 Coffee 95' '51 Espresso 80' '74 Tea
   adb shell am broadcast -a com.uc.caffeine.action.LOG_DRINK -p com.uc.caffeine \
     --es drink_name "$drink" --ei caffeine_mg "$dose" --el timestamp "$((now - hours * 3600 - 480))" >/dev/null
 done
-sleep 5
+sleep 32
+tap "Dismiss What.s New" || true
 capture home
 if tap 'Log caffeine and sleep feedback'; then
   capture feedback
   adb shell input keyevent BACK
 fi
 if tap '^Analytics$'; then
+  adb shell input swipe 450 1400 450 730 450
+  sleep 2
   capture analytics
 fi
 if tap '^Settings$' && tap '^Connections' && tap '^My Data$'; then
@@ -84,6 +87,8 @@ if tap '^Settings$' && tap '^Connections' && tap '^My Data$'; then
     capture backups
   fi
   if tap '^Backup folder$'; then
-    capture backup-folder-picker
+    if tap "^Documents$"; then
+      capture backup-folder-picker
+    fi
   fi
 fi
