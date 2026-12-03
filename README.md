@@ -4,6 +4,9 @@
 
 <h1 align="center">Caffeine Health</h1>
 
+> This branch records the original model and backup integration. The later analytics feature line added daily backup rotation and folder selection, and was integrated into the fork’s default branch. The badges and upstream instructions below describe the upstream distribution channels.
+> [Default branch](https://github.com/amanfucci/CaffeineHealth/tree/master) · [Fork previews](https://github.com/amanfucci/CaffeineHealth/releases)
+
 <p align="center">
   <b>Track your caffeine. Protect your sleep.</b>
 </p>
