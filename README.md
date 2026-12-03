@@ -4,6 +4,10 @@
 
 <h1 align="center">Caffeine Health</h1>
 
+> **This repository hosts a divergent fork of [ohuc/CaffeineHealth](https://github.com/ohuc/CaffeineHealth).** The fork's experimental app lives on the [feature branch](https://github.com/amanfucci/CaffeineHealth/tree/feature/analytics-time-series), where the README describes the changes, shows screenshots, and discloses how ChatGPT and Codex assisted. The documentation and store links below describe the upstream app.
+>
+> [Fork README and screenshots](https://github.com/amanfucci/CaffeineHealth/blob/feature/analytics-time-series/README.md) · [Fork debug APK](https://github.com/amanfucci/CaffeineHealth/releases/tag/2.6.0-30-nov-backup-folders) · [Compare with upstream](https://github.com/ohuc/CaffeineHealth/compare/master...amanfucci:feature/analytics-time-series)
+
 <p align="center">
   <b>Track your caffeine. Protect your sleep.</b>
 </p>
