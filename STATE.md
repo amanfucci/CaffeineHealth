@@ -1,10 +1,9 @@
 # Repository state
 
-## This branch
+## Integration baseline
 
-- Branch name at inventory time: `feature/analytics-time-series`. Inventory date: 2026-12-03.
-- Source snapshot immediately before the documentation commit: [`78e446ef36cb8e7e833e95e0ffaf69eb870289c2`](https://github.com/amanfucci/CaffeineHealth/commit/78e446ef36cb8e7e833e95e0ffaf69eb870289c2). Determine the current HEAD using `git rev-parse HEAD`.
-- Active feature line with combined analytics and models, portable images, daily backups, folder selection, and fork README screenshots. Historical test and release results below refer to the named source snapshots. This documentation change did not rerun the app build.
+- The default branch integrates [analytics-time-series](https://github.com/amanfucci/CaffeineHealth/commit/30799a8227186a583806cf17b423a9e5fba0f2cf) and [model-backup-integration](https://github.com/amanfucci/CaffeineHealth/commit/b4421005ab1bcc8f0cba3ee49c69dddcc45a450e), preserving the analytics branch’s later app and backup implementation. The release tag at [0b39db0](https://github.com/amanfucci/CaffeineHealth/commit/0b39db0de3f6862f10ee1f8ec7a49aec48d6a04d) established the historical preview baseline.
+- GitHub Actions screenshot and release-upload branches contain historical helper workflows. They are kept separate from the app integration. Check the current commit with `git rev-parse HEAD`. Historical tests below apply to the named snapshots.
 
 ## How to interpret this snapshot
 
@@ -12,7 +11,7 @@
 
 ## Repository and milestones
 
-- The associated repository is [amanfucci/CaffeineHealth](https://github.com/amanfucci/CaffeineHealth), a divergent fork of [ohuc/CaffeineHealth](https://github.com/ohuc/CaffeineHealth). `master` is the fork landing page. `feature/analytics-time-series` is the active feature line for this handoff. [Upstream comparison](https://github.com/ohuc/CaffeineHealth/compare/master...amanfucci:feature/analytics-time-series)
+- The associated repository is [amanfucci/CaffeineHealth](https://github.com/amanfucci/CaffeineHealth), a divergent fork of [ohuc/CaffeineHealth](https://github.com/ohuc/CaffeineHealth). `master` is the default branch. The feature branches record development history. [Upstream comparison](https://github.com/ohuc/CaffeineHealth/compare/master...amanfucci:feature/analytics-time-series)
 - `bf3046f`, `4b0bd2e`, `18b1491` and `5bcff8c` introduced time series, history image updates, and experimental exposure/adaptation UI. `d0570ea` integrated recurrent feedback, automatic PK, profile controls and model-inclusive backup. `5faf836` added rotating daily backups and portable images. `eff8f26` kept daily-backup opt-in out of device transfer. `0b39db0` separated v1/v2 sections and added a local folder picker. `78e446e` revised the fork README with emulator screenshots. `77c2380` added the fork pointer to default `master`. [Feature-line history](https://github.com/amanfucci/CaffeineHealth/commits/feature/analytics-time-series/)
 - Upstream [PR #69](https://github.com/ohuc/CaffeineHealth/pull/69) closed without merging. [Issue #70](https://github.com/ohuc/CaffeineHealth/issues/70) and [issue #71](https://github.com/ohuc/CaffeineHealth/issues/71) were open at inventory time and contain implementation updates. The fork release and issue history do not establish upstream adoption.
 

@@ -6,9 +6,9 @@
 
 ## About this fork
 
-**amanfucci/CaffeineHealth is a divergent fork of [ohuc/CaffeineHealth](https://github.com/ohuc/CaffeineHealth).** The independent development branch, [`feature/analytics-time-series`](https://github.com/amanfucci/CaffeineHealth/tree/feature/analytics-time-series), contains experimental analytics, caffeine and sleep models, and model-inclusive backups. [Compare the two branches](https://github.com/ohuc/CaffeineHealth/compare/master...amanfucci:feature/analytics-time-series)
+**amanfucci/CaffeineHealth is a divergent fork of [ohuc/CaffeineHealth](https://github.com/ohuc/CaffeineHealth).** The fork’s default branch contains experimental analytics, caffeine and sleep models, and model-inclusive backups. [Compare with upstream](https://github.com/ohuc/CaffeineHealth/compare/master...amanfucci:master)
 
-- **Try the fork:** [Download the FOSS debug preview](https://github.com/amanfucci/CaffeineHealth/releases/tag/2.6.0-30-nov-backup-folders).
+- **Try the fork:** [Fork debug previews](https://github.com/amanfucci/CaffeineHealth/releases). Export a backup before changing builds. APKs signed with different certificates require a fresh installation.
 - **Get upstream Caffeine Health:** [GitHub](https://github.com/ohuc/CaffeineHealth/releases/latest) · [F-Droid](https://f-droid.org/packages/com.uc.caffeine/) · [IzzyOnDroid](https://apt.izzysoft.de/packages/com.uc.caffeine).
 - **Development history:** [Upstream PR #69](https://github.com/ohuc/CaffeineHealth/pull/69) was closed without merging. [Fork issues](https://github.com/amanfucci/CaffeineHealth/issues) · [Build workflow](.github/workflows/build-apk.yml).
 
@@ -166,7 +166,7 @@ The app follows a **single-activity MVVM** pattern:
 Use JDK 21, the Android SDK with compile platform 37, and the checked-in Gradle wrapper. The app runs on Android 12 (API 31) or later and targets API 36. [Gradle configuration](app/build.gradle.kts) · [CI configuration](.github/workflows/build-apk.yml)
 
 ```bash
-git clone --branch feature/analytics-time-series https://github.com/amanfucci/CaffeineHealth.git
+git clone https://github.com/amanfucci/CaffeineHealth.git
 cd CaffeineHealth
 ./gradlew :app:testFossDebugUnitTest :app:testPlayDebugUnitTest :app:verifyTranslations :app:assembleFossDebug
 ```

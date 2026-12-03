@@ -5,7 +5,7 @@
 #
 # Release flow: push the tag -> create a DRAFT release with app-release.apk attached -> run
 # this workflow (Actions tab -> Run workflow -> tag). The draft is published only if the APK
-# reproduces. It also runs on every published release as a safety net.
+# reproduces. It also runs on published production releases.
 name: Verify reproducible build
 
 on:
@@ -26,6 +26,7 @@ permissions:
 
 jobs:
   reproduce:
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
     runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag || github.event.release.tag_name }}

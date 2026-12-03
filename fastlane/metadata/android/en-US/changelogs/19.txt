@@ -1,0 +1,1 @@
+Fork preview: adds time-series analytics and optional exposure, effect and sleep estimates, plus model-inclusive backups and a selectable daily backup folder.
